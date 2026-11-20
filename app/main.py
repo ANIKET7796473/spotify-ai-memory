@@ -31,7 +31,8 @@ from app.ai_engine import generate_response, extract_memories
 from app.rag_engine import (
     index_all_memories,
     collection,
-    find_similar_memory
+    find_similar_memory,
+    rebuild_chroma_index
 )
 
 
@@ -56,6 +57,25 @@ async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
 
     print("MelodyMind database initialized.")
+
+    # Rebuild ChromaDB from PostgreSQL memories
+    db = next(get_db())
+
+    try:
+        result = rebuild_chroma_index(db)
+
+        print(
+            f"ChromaDB rebuilt successfully. "
+            f"Deleted: {result['deleted_old_vectors']}, "
+            f"Indexed: {result['indexed_memories']}"
+        )
+
+    except Exception:
+        import logging
+        logging.exception("ChromaDB startup indexing failed.")
+
+    finally:
+        db.close()
 
     # Start automatic Spotify background sync
     spotify_task = asyncio.create_task(
@@ -103,7 +123,9 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:5173",
-        "http://127.0.0.1:5173"
+        "http://127.0.0.1:5173",
+        "http://localhost:5174",
+        "http://127.0.0.1:5174",
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -146,6 +168,7 @@ class MemoryUpdate(BaseModel):
 class ChatRequest(BaseModel):
 
     message: str
+    playback_device_id: str | None = None
 
 
 class SongCreate(BaseModel):
@@ -729,7 +752,8 @@ async def chat_with_ai(
             generate_response,
             message,
             conversation_history=conversation_history,
-            music_context=music_context
+            music_context=music_context,
+            playback_device_id=request.playback_device_id
         )
 
         if not answer:

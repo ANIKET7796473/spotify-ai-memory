@@ -1,4 +1,4 @@
-const API_BASE_URL =
+export const API_BASE_URL =
   import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 
 
@@ -94,10 +94,13 @@ export const memoriesAPI = {
 // ==========================================
 
 export const chatAPI = {
-  sendMessage(message) {
+  sendMessage(message, playbackDeviceId = null) {
     return request("/api/chat", {
       method: "POST",
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({
+        message,
+        playback_device_id: playbackDeviceId,
+      }),
     });
   },
 
@@ -163,6 +166,8 @@ export const healthAPI = {
     return request("/health");
   },
 };
+
+
 // ==========================================
 // MCP API
 // ==========================================
@@ -174,5 +179,16 @@ export const mcpAPI = {
 
   getTools() {
     return request("/api/mcp/tools");
+  },
+};
+
+
+// ==========================================
+// SPOTIFY WEB PLAYER API
+// ==========================================
+
+export const spotifyAPI = {
+  getWebPlayerToken() {
+    return request("/api/spotify/web-player-token");
   },
 };

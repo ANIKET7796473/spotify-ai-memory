@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -43,6 +43,7 @@ SCOPES = [
     "user-library-read",
     "user-modify-playback-state",
     "user-read-playback-state",
+    "streaming",
 ]
 VALID_TIME_RANGES = ["short_term", "medium_term", "long_term"]
 
@@ -335,6 +336,34 @@ async def get_valid_access_token(db: Session):
         return await refresh_spotify_token(connection, db)
 
     return connection.access_token
+
+
+# ==========================================
+# GET ACCESS TOKEN FOR SPOTIFY WEB PLAYER
+# ==========================================
+
+@router.get("/web-player-token")
+async def get_web_player_token(
+    response: Response,
+    db: Session = Depends(get_db)
+):
+    """
+    Provide a short-lived Spotify access token
+    to the MelodyMind browser player.
+
+    Never return the Spotify refresh token
+    or client secret to the frontend.
+    """
+
+    access_token = await get_valid_access_token(db)
+
+    # Prevent browsers and proxies from caching the token.
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+
+    return {
+        "access_token": access_token
+    }
 
 
 # ==========================================

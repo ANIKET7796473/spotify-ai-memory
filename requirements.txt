@@ -1,0 +1,15 @@
+
+fastapi
+uvicorn
+python-dotenv
+SQLAlchemy
+psycopg[binary]
+httpx
+openai
+chromadb
+sentence-transformers
+prometheus-fastapi-instrumentator
+mcp
+pydantic
+python-multipart
+google-generativeai

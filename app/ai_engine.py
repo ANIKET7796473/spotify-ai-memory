@@ -703,7 +703,8 @@ def build_groq_tools() -> list:
 def generate_response(
     message: str,
     conversation_history=None,
-    music_context=None
+    music_context=None,
+    playback_device_id: str | None = None
 ) -> str:
     """
     Generate an AI response using:
@@ -718,6 +719,11 @@ def generate_response(
     music_context is an optional string describing the
     user's Spotify activity (currently playing track,
     recently played songs, top artists, etc.).
+
+    playback_device_id is an optional Spotify device ID
+    (for example the browser Web Playback SDK player). When
+    provided, play_song plays on that device instead of
+    Spotify Desktop.
     """
 
     if not isinstance(message, str) or not message.strip():
@@ -1031,6 +1037,11 @@ Give a natural and helpful answer.
                     arguments = json.loads(
                         tool_call.function.arguments or "{}"
                     )
+
+                    # Use browser player when a browser device ID is provided.
+                    # Otherwise, keep the existing Spotify Desktop behavior.
+                    if tool_name == "play_song" and playback_device_id:
+                        arguments["device_id"] = playback_device_id
 
                     if tool_name not in ALLOWED_MCP_TOOLS:
                         raise ValueError("Tool is not permitted.")

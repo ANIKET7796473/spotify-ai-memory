@@ -1,18 +1,22 @@
-
 import asyncio
+import logging
+
 import httpx
-import sys
-import traceback
 
 from app.database import get_db
 from app.spotify_routes import get_valid_access_token
 
 
+logger = logging.getLogger(__name__)
+
 SPOTIFY_API = "https://api.spotify.com/v1"
 
 
-async def _play_song(song_name: str, artist: str = ""):
-
+async def _play_song(
+    song_name: str,
+    artist: str = "",
+    device_id: str | None = None
+):
     db_generator = get_db()
     db = next(db_generator)
 
@@ -76,42 +80,71 @@ async def _play_song(song_name: str, artist: str = ""):
                 "devices", []
             )
 
-            desktop_devices = [
-                device for device in devices
-                if device.get("type") == "Computer"
-                and device.get("id")
-            ]
-
-            if not desktop_devices:
-                return {
-                    "error": (
-                        "Spotify Desktop device not found. "
-                        "Open Spotify Desktop and try again."
+            # Select the requested device when supplied
+            if device_id:
+                selected_device = next(
+                    (
+                        device for device in devices
+                        if device.get("id") == device_id
                     ),
-                    "available_devices": [
-                        {
-                            "name": d.get("name"),
-                            "type": d.get("type")
-                        }
-                        for d in devices
-                    ]
-                }
+                    None
+                )
 
-            # Prefer the active desktop device
-            desktop = next(
-                (
-                    device for device in desktop_devices
-                    if device.get("is_active")
-                ),
-                desktop_devices[0]
-            )
+                if not selected_device:
+                    return {
+                        "error": "Requested Spotify device not found",
+                        "message": (
+                            "Make sure the Spotify browser player "
+                            "or Spotify app is active and ready."
+                        ),
+                        "available_devices": [
+                            {
+                                "name": d.get("name"),
+                                "type": d.get("type"),
+                                "id": d.get("id")
+                            }
+                            for d in devices
+                        ]
+                    }
 
-            # Start playback
+            else:
+                # Preserve the original Spotify Desktop behaviour
+                desktop_devices = [
+                    device for device in devices
+                    if device.get("type") == "Computer"
+                    and device.get("id")
+                ]
+
+                if not desktop_devices:
+                    return {
+                        "error": (
+                            "Spotify Desktop device not found. "
+                            "Open Spotify Desktop and try again."
+                        ),
+                        "available_devices": [
+                            {
+                                "name": d.get("name"),
+                                "type": d.get("type")
+                            }
+                            for d in devices
+                        ]
+                    }
+
+                # Prefer the active desktop device
+                selected_device = next(
+                    (
+                        device for device in desktop_devices
+                        if device.get("is_active")
+                    ),
+                    desktop_devices[0]
+                )
+
+            # Start playback on the selected device
             play_response = await client.put(
                 f"{SPOTIFY_API}/me/player/play",
                 headers=headers,
                 params={
-                    "device_id": desktop["id"]
+                    "device_id": selected_device["id"]
                 },
                 json={
                     "uris": [track_uri]
@@ -132,24 +165,39 @@ async def _play_song(song_name: str, artist: str = ""):
                 "artist": ", ".join(
                     a["name"] for a in track.get("artists", [])
                 ),
-                "device": desktop.get("name"),
+                "device": selected_device.get("name"),
+                "device_id": selected_device.get("id"),
                 "spotify_uri": track_uri
             }
 
-    except Exception as error:
+    except Exception:
+        # Full traceback stays in the server logs only
+        logger.exception("Spotify playback failed")
+
         return {
-            "error": str(error),
-            "traceback": traceback.format_exc()
+            "error": "An unexpected error occurred during Spotify playback."
         }
+
     finally:
+        db.close()
         db_generator.close()
 
 
 # Async function for MCP server
-async def play_song_async(song_name: str, artist: str = ""):
-    return await _play_song(song_name, artist)
+async def play_song_async(
+    song_name: str,
+    artist: str = "",
+    device_id: str | None = None
+):
+    return await _play_song(song_name, artist, device_id)
 
 
 # Sync function for normal scripts only
-def play_song(song_name: str, artist: str = ""):
-    return asyncio.run(_play_song(song_name, artist))
+def play_song(
+    song_name: str,
+    artist: str = "",
+    device_id: str | None = None
+):
+    return asyncio.run(
+        _play_song(song_name, artist, device_id)
+    )

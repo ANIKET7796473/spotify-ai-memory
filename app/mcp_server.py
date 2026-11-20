@@ -1,4 +1,3 @@
-
 import sys
 from contextlib import redirect_stdout
 
@@ -157,6 +156,7 @@ def save_memory(
         }
 
     db_generator = None
+    db = None
 
     try:
 
@@ -186,7 +186,7 @@ def save_memory(
 
     except Exception as error:
 
-        if db_generator:
+        if db is not None:
             try:
                 db.rollback()
             except Exception:
@@ -203,13 +203,21 @@ def save_memory(
 
 
 # ==========================================
-# TOOL 4: PLAY SONG ON SPOTIFY DESKTOP
+# TOOL 4: PLAY SONG ON SPOTIFY
 # ==========================================
 
 @mcp.tool()
-async def play_song(song_name: str, artist: str = "") -> dict:
+async def play_song(
+    song_name: str,
+    artist: str = "",
+    device_id: str = ""
+) -> dict:
     """
-    Play a requested song on Spotify Desktop.
+    Play a requested song on Spotify.
+
+    By default, play on Spotify Desktop.
+    If a valid device_id is provided, play on
+    that Spotify device, including the browser player.
 
     Use this tool only when the user explicitly
     asks to play a song.
@@ -225,7 +233,8 @@ async def play_song(song_name: str, artist: str = "") -> dict:
         # Await asynchronous Spotify playback
         result = await spotify_play_song(
             song_name.strip(),
-            artist.strip()
+            artist.strip(),
+            device_id.strip() or None
         )
 
         return result
@@ -238,7 +247,7 @@ async def play_song(song_name: str, artist: str = "") -> dict:
 
 
 # ==========================================
-# START MCP SERVER
+# START MCP SERVER (must stay at the bottom)
 # ==========================================
 
 if __name__ == "__main__":
