@@ -58,24 +58,10 @@ async def lifespan(app: FastAPI):
 
     print("MelodyMind database initialized.")
 
-    # Rebuild ChromaDB from PostgreSQL memories
-    db = next(get_db())
+    # ChromaDB indexing temporarily disabled during deployment.
+    # We will configure memory indexing separately.
 
-    try:
-        result = rebuild_chroma_index(db)
-
-        print(
-            f"ChromaDB rebuilt successfully. "
-            f"Deleted: {result['deleted_old_vectors']}, "
-            f"Indexed: {result['indexed_memories']}"
-        )
-
-    except Exception:
-        import logging
-        logging.exception("ChromaDB startup indexing failed.")
-
-    finally:
-        db.close()
+    print("ChromaDB startup indexing skipped.")
 
     # Start automatic Spotify background sync
     spotify_task = asyncio.create_task(

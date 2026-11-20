@@ -1,4 +1,3 @@
-
 from pathlib import Path
 
 import chromadb
@@ -38,13 +37,25 @@ collection = chroma_client.get_or_create_collection(
 # EMBEDDING MODEL
 # ==========================================
 
-print("Loading Sentence Transformer model...")
+print("Embedding model will load when first needed.")
 
-embedding_model = SentenceTransformer(
-    "sentence-transformers/all-MiniLM-L6-v2"
-)
+embedding_model = None
 
-print("Embedding model loaded successfully!")
+
+def get_embedding_model():
+    global embedding_model
+
+    if embedding_model is None:
+        print("Loading Sentence Transformer model...")
+
+        embedding_model = SentenceTransformer(
+            "sentence-transformers/all-MiniLM-L6-v2",
+            device="cpu"
+        )
+
+        print("Embedding model loaded successfully!")
+
+    return embedding_model
 
 
 # ==========================================
@@ -89,7 +100,7 @@ def index_all_memories(db):
 
 
     # Convert memories into embeddings
-    embeddings = embedding_model.encode(
+    embeddings = get_embedding_model().encode(
         documents,
         convert_to_numpy=True
     ).tolist()
@@ -127,7 +138,7 @@ def retrieve_relevant_memories(question, limit=3):
 
 
     # Convert user's question into an embedding
-    question_embedding = embedding_model.encode(
+    question_embedding = get_embedding_model().encode(
         question.strip(),
         convert_to_numpy=True
     ).tolist()
@@ -184,7 +195,7 @@ def find_similar_memory(
     )
 
     # Generate embedding
-    embedding = embedding_model.encode(
+    embedding = get_embedding_model().encode(
         memory_text,
         convert_to_numpy=True
     ).tolist()
