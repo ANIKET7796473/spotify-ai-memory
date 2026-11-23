@@ -1,6 +1,7 @@
 
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -15,14 +16,27 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 PYTHON_EXECUTABLE = sys.executable
 
 
-async def _get_mcp_tools():
-    """Connect to MCP server and retrieve available tools."""
+def create_server_params(user_id: int):
+    """Create MCP server parameters with trusted user identity."""
 
-    server_params = StdioServerParameters(
+    if not user_id:
+        raise ValueError("Authenticated user ID is required.")
+
+    server_env = dict(os.environ)
+    server_env["MELODY_MIND_USER_ID"] = str(user_id)
+
+    return StdioServerParameters(
         command=PYTHON_EXECUTABLE,
         args=["-m", "app.mcp_server"],
         cwd=str(BASE_DIR),
+        env=server_env,
     )
+
+
+async def _get_mcp_tools(user_id: int):
+    """Connect to MCP server and retrieve available tools."""
+
+    server_params = create_server_params(user_id)
 
     async with stdio_client(server_params) as (read_stream, write_stream):
         async with ClientSession(read_stream, write_stream) as session:
@@ -43,14 +57,14 @@ async def _get_mcp_tools():
             return tools
 
 
-async def _call_mcp_tool(tool_name: str, arguments: dict):
+async def _call_mcp_tool(
+    tool_name: str,
+    arguments: dict,
+    user_id: int
+):
     """Execute a tool on the MCP server."""
 
-    server_params = StdioServerParameters(
-        command=PYTHON_EXECUTABLE,
-        args=["-m", "app.mcp_server"],
-        cwd=str(BASE_DIR),
-    )
+    server_params = create_server_params(user_id)
 
     async with stdio_client(server_params) as (read_stream, write_stream):
         async with ClientSession(read_stream, write_stream) as session:
@@ -76,15 +90,19 @@ async def _call_mcp_tool(tool_name: str, arguments: dict):
             return "\n".join(output)
 
 
-def get_mcp_tools():
+def get_mcp_tools(user_id: int):
     """Synchronous wrapper for listing MCP tools."""
 
-    return asyncio.run(_get_mcp_tools())
+    return asyncio.run(_get_mcp_tools(user_id))
 
 
-def call_mcp_tool(tool_name: str, arguments: dict):
+def call_mcp_tool(
+    tool_name: str,
+    arguments: dict,
+    user_id: int
+):
     """Synchronous wrapper for calling an MCP tool."""
 
     return asyncio.run(
-        _call_mcp_tool(tool_name, arguments)
+        _call_mcp_tool(tool_name, arguments, user_id)
     )

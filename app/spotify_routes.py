@@ -14,8 +14,10 @@ from app.database import get_db
 from app.models import (
     SpotifyConnection,
     SpotifyPlayHistory,
-    Memory
+    Memory,
+    User
 )
+from app.security import get_current_user
 from app.ai_engine import generate_music_profile
 from app.rag_engine import index_all_memories
 
@@ -30,6 +32,12 @@ PROFILE_URL = "https://api.spotify.com/v1/me"
 TOP_ITEMS_URL = "https://api.spotify.com/v1/me/top"
 RECENTLY_PLAYED_URL = "https://api.spotify.com/v1/me/player/recently-played"
 CURRENTLY_PLAYING_URL = "https://api.spotify.com/v1/me/player/currently-playing"
+
+# Where the React (Vite) frontend runs. The Spotify callback lives on the
+# backend (port 8000), so after it finishes it must send the browser back
+# to the frontend using this FULL URL (a relative "/" would stay on the backend).
+# Override in .env with FRONTEND_URL=https://your-domain.com when deploying.
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
 
 # Permissions requested from Spotify
 SCOPES = [
@@ -48,11 +56,23 @@ SCOPES = [
 VALID_TIME_RANGES = ["short_term", "medium_term", "long_term"]
 
 # How often the background task syncs listening history
-AUTO_SYNC_INTERVAL_SECONDS = 60
+AUTO_SYNC_INTERVAL_SECONDS = 900  # 15 minutes; reduces repeated Spotify API requests
 
-# Prevents two syncs (manual, frontend auto-sync, background loop)
-# from running at the same time and inserting duplicate rows
-_sync_lock = asyncio.Lock()
+# One lock PER USER: prevents two syncs for the same user
+# (manual, frontend auto-sync, background loop) from running at the
+# same time and inserting duplicate rows, while still letting
+# different users sync in parallel.
+_sync_locks: dict[int, asyncio.Lock] = {}
+
+
+def get_sync_lock(user_id: int) -> asyncio.Lock:
+    lock = _sync_locks.get(user_id)
+
+    if lock is None:
+        lock = asyncio.Lock()
+        _sync_locks[user_id] = lock
+
+    return lock
 
 
 # ==========================================
@@ -74,18 +94,18 @@ def get_spotify_config():
 
 
 # ==========================================
-# 2. GET OR CREATE SPOTIFY CONNECTION
+# 2. GET OR CREATE SPOTIFY CONNECTION (PER USER)
 # ==========================================
 
-def get_connection(db: Session):
+def get_connection(db: Session, user_id: int):
     connection = (
         db.query(SpotifyConnection)
-        .filter(SpotifyConnection.id == 1)
+        .filter(SpotifyConnection.user_id == user_id)
         .first()
     )
 
     if connection is None:
-        connection = SpotifyConnection(id=1)
+        connection = SpotifyConnection(user_id=user_id)
         db.add(connection)
         db.commit()
         db.refresh(connection)
@@ -97,14 +117,15 @@ def get_connection(db: Session):
 # 3. SPOTIFY LOGIN
 # ==========================================
 
-@router.get("/login")
-def spotify_login(db: Session = Depends(get_db)):
+def build_spotify_login_url(db: Session, user_id: int) -> str:
 
     client_id, client_secret, redirect_uri = get_spotify_config()
 
     state = secrets.token_urlsafe(32)
 
-    connection = get_connection(db)
+    # Remember which MelodyMind user started this login.
+    # The callback finds the user again through this state value.
+    connection = get_connection(db, user_id)
     connection.pending_state = state
     db.commit()
 
@@ -116,13 +137,35 @@ def spotify_login(db: Session = Depends(get_db)):
         "state": state,
     }
 
-    login_url = f"{AUTH_URL}?{urlencode(params)}"
+    return f"{AUTH_URL}?{urlencode(params)}"
+
+
+# Use this from the React app: call it with the login token,
+# then send the browser to the returned URL.
+@router.get("/login-url")
+def spotify_login_url(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    return {"url": build_spotify_login_url(db, current_user.id)}
+
+
+# Direct redirect version (needs the Authorization header, so it works
+# for API clients but NOT for a plain link or window.location click).
+@router.get("/login")
+def spotify_login(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    login_url = build_spotify_login_url(db, current_user.id)
 
     return RedirectResponse(url=login_url, status_code=302)
 
 
 # ==========================================
 # 4. SPOTIFY CALLBACK
+# (Spotify redirects the browser here WITHOUT the MelodyMind login
+#  token, so the user is identified by the saved pending_state.)
 # ==========================================
 
 @router.get("/callback")
@@ -135,20 +178,27 @@ async def spotify_callback(
 
     client_id, client_secret, redirect_uri = get_spotify_config()
 
+    # Find the user's connection through the one-time state value
+    connection = None
+
+    if state:
+        connection = (
+            db.query(SpotifyConnection)
+            .filter(SpotifyConnection.pending_state == state)
+            .first()
+        )
+
     if error:
+        if connection:
+            connection.pending_state = None
+            db.commit()
+
         return RedirectResponse(
-            url="/?spotify=authorization_failed",
+            url=f"{FRONTEND_URL}/?spotify=authorization_failed",
             status_code=303
         )
 
-    connection = get_connection(db)
-
-    if (
-        not code
-        or not state
-        or not connection.pending_state
-        or not secrets.compare_digest(state, connection.pending_state)
-    ):
+    if not code or not state or connection is None:
         raise HTTPException(
             status_code=400,
             detail="Invalid Spotify authorization state. Please try again."
@@ -225,7 +275,10 @@ async def spotify_callback(
 
         print("Spotify account connected successfully.")
 
-        return RedirectResponse(url="/?spotify=connected", status_code=303)
+        return RedirectResponse(
+            url=f"{FRONTEND_URL}/?spotify=connected",
+            status_code=303
+        )
 
     except HTTPException:
         db.rollback()
@@ -236,7 +289,7 @@ async def spotify_callback(
         print("Spotify callback error:", str(exc))
 
         return RedirectResponse(
-            url="/?spotify=connection_failed",
+            url=f"{FRONTEND_URL}/?spotify=connection_failed",
             status_code=303
         )
 
@@ -310,12 +363,12 @@ async def refresh_spotify_token(connection: SpotifyConnection, db: Session):
 
 
 # ==========================================
-# 6. GET VALID ACCESS TOKEN
+# 6. GET VALID ACCESS TOKEN (PER USER)
 # ==========================================
 
-async def get_valid_access_token(db: Session):
+async def get_valid_access_token(db: Session, user_id: int):
 
-    connection = get_connection(db)
+    connection = get_connection(db, user_id)
 
     if not connection.access_token:
         raise HTTPException(
@@ -345,7 +398,8 @@ async def get_valid_access_token(db: Session):
 @router.get("/web-player-token")
 async def get_web_player_token(
     response: Response,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
     """
     Provide a short-lived Spotify access token
@@ -355,7 +409,7 @@ async def get_web_player_token(
     or client secret to the frontend.
     """
 
-    access_token = await get_valid_access_token(db)
+    access_token = await get_valid_access_token(db, current_user.id)
 
     # Prevent browsers and proxies from caching the token.
     response.headers["Cache-Control"] = "no-store"
@@ -371,11 +425,14 @@ async def get_web_player_token(
 # ==========================================
 
 @router.get("/status")
-def spotify_status(db: Session = Depends(get_db)):
+def spotify_status(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
 
     connection = (
         db.query(SpotifyConnection)
-        .filter(SpotifyConnection.id == 1)
+        .filter(SpotifyConnection.user_id == current_user.id)
         .first()
     )
 
@@ -399,9 +456,12 @@ def spotify_status(db: Session = Depends(get_db)):
 # ==========================================
 
 @router.get("/profile")
-async def spotify_profile(db: Session = Depends(get_db)):
+async def spotify_profile(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
 
-    access_token = await get_valid_access_token(db)
+    access_token = await get_valid_access_token(db, current_user.id)
 
     try:
         async with httpx.AsyncClient(timeout=20) as client:
@@ -453,10 +513,11 @@ async def fetch_spotify_top_items(
     item_type: str,
     time_range: str,
     limit: int,
-    db: Session
+    db: Session,
+    user_id: int
 ):
 
-    access_token = await get_valid_access_token(db)
+    access_token = await get_valid_access_token(db, user_id)
 
     url = f"{TOP_ITEMS_URL}/{item_type}"
     params = {"time_range": time_range, "limit": limit}
@@ -521,7 +582,8 @@ async def fetch_spotify_top_items(
 async def get_spotify_top_tracks(
     time_range: str = "medium_term",
     limit: int = 10,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
 
     if time_range not in VALID_TIME_RANGES:
@@ -538,6 +600,7 @@ async def get_spotify_top_tracks(
         time_range=time_range,
         limit=limit,
         db=db,
+        user_id=current_user.id,
     )
 
 
@@ -549,7 +612,8 @@ async def get_spotify_top_tracks(
 async def get_spotify_top_artists(
     time_range: str = "medium_term",
     limit: int = 10,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
 
     if time_range not in VALID_TIME_RANGES:
@@ -566,6 +630,7 @@ async def get_spotify_top_artists(
         time_range=time_range,
         limit=limit,
         db=db,
+        user_id=current_user.id,
     )
 
 
@@ -574,11 +639,14 @@ async def get_spotify_top_artists(
 # ==========================================
 
 @router.delete("/disconnect")
-def disconnect_spotify(db: Session = Depends(get_db)):
+def disconnect_spotify(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
 
     connection = (
         db.query(SpotifyConnection)
-        .filter(SpotifyConnection.id == 1)
+        .filter(SpotifyConnection.user_id == current_user.id)
         .first()
     )
 
@@ -610,8 +678,11 @@ def disconnect_spotify(db: Session = Depends(get_db)):
 # ==========================================
 
 @router.get("/debug-scopes")
-def debug_spotify_scopes(db: Session = Depends(get_db)):
-    connection = get_connection(db)
+def debug_spotify_scopes(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    connection = get_connection(db, current_user.id)
 
     granted_scopes = (connection.scope or "").split()
 
@@ -627,9 +698,9 @@ def debug_spotify_scopes(db: Session = Depends(get_db)):
 # 14. RECENTLY PLAYED (LIVE FROM SPOTIFY)
 # ==========================================
 
-async def fetch_recently_played(limit: int, db: Session) -> list:
+async def fetch_recently_played(limit: int, db: Session, user_id: int) -> list:
 
-    access_token = await get_valid_access_token(db)
+    access_token = await get_valid_access_token(db, user_id)
 
     try:
         async with httpx.AsyncClient(timeout=20) as client:
@@ -676,25 +747,30 @@ async def fetch_recently_played(limit: int, db: Session) -> list:
 
 
 # ==========================================
-# AUTOMATIC MUSIC MEMORY GENERATION
+# AUTOMATIC MUSIC MEMORY GENERATION (PER USER)
 # ==========================================
 
-def generate_and_save_music_memory(db: Session):
+def generate_and_save_music_memory(db: Session, user_id: int):
 
     try:
 
-        # Find the existing Spotify music profile
+        # Find this user's existing Spotify music profile
         existing_memory = (
             db.query(Memory)
             .filter(
+                Memory.user_id == user_id,
                 Memory.title == "Spotify Listening Profile",
                 Memory.category == "music"
             )
             .first()
         )
 
-        # Get the total number of saved listening records
-        total_plays = db.query(SpotifyPlayHistory).count()
+        # Get the total number of this user's saved listening records
+        total_plays = (
+            db.query(SpotifyPlayHistory)
+            .filter(SpotifyPlayHistory.user_id == user_id)
+            .count()
+        )
 
         if total_plays < 5:
             return {
@@ -709,6 +785,7 @@ def generate_and_save_music_memory(db: Session):
             new_plays = (
                 db.query(SpotifyPlayHistory)
                 .filter(
+                    SpotifyPlayHistory.user_id == user_id,
                     SpotifyPlayHistory.created_at
                     > existing_memory.updated_at
                 )
@@ -721,9 +798,10 @@ def generate_and_save_music_memory(db: Session):
                     "message": "Not enough new listening records."
                 }
 
-        # Fetch recent listening history
+        # Fetch this user's recent listening history
         history_records = (
             db.query(SpotifyPlayHistory)
+            .filter(SpotifyPlayHistory.user_id == user_id)
             .order_by(
                 SpotifyPlayHistory.played_at.desc(),
                 SpotifyPlayHistory.id.desc()
@@ -732,7 +810,7 @@ def generate_and_save_music_memory(db: Session):
             .all()
         )
 
-        # Generate music profile using Groq
+        # Generate music profile using the AI model
         profile = generate_music_profile(history_records)
 
         if not profile:
@@ -752,6 +830,7 @@ def generate_and_save_music_memory(db: Session):
         else:
 
             new_memory = Memory(
+                user_id=user_id,
                 title="Spotify Listening Profile",
                 content=profile,
                 category="music",
@@ -790,26 +869,21 @@ def generate_and_save_music_memory(db: Session):
 
 
 # ==========================================
-# SYNC RECENTLY PLAYED FROM SPOTIFY TO DATABASE
-# (used by the React "Sync Spotify" button, the frontend
-#  auto-sync, and the background auto-sync loop)
+# SYNC RECENTLY PLAYED FROM SPOTIFY TO DATABASE (CORE LOGIC)
+# Used by the sync route and by the background auto-sync loop.
+# Spotify returns at most 50 tracks per request.
 # ==========================================
 
-@router.post("/recently-played/sync")
-async def sync_recently_played(
-    limit: int = 50,
-    db: Session = Depends(get_db)
+async def sync_recently_played_for_user(
+    limit: int,
+    db: Session,
+    user_id: int
 ):
-    if not 1 <= limit <= 50:
-        raise HTTPException(
-            status_code=400,
-            detail="Limit must be between 1 and 50"
-        )
 
-    # Only one sync at a time
-    async with _sync_lock:
+    # Only one sync at a time for this user
+    async with get_sync_lock(user_id):
 
-        access_token = await get_valid_access_token(db)
+        access_token = await get_valid_access_token(db, user_id)
 
         try:
             async with httpx.AsyncClient(timeout=20) as client:
@@ -839,8 +913,10 @@ async def sync_recently_played(
                 if not track_id or not played_at:
                     continue
 
-                # Check whether this exact play is already saved.
+                # Check whether this exact play is already saved
+                # FOR THIS USER.
                 existing = db.query(SpotifyPlayHistory).filter(
+                    SpotifyPlayHistory.user_id == user_id,
                     SpotifyPlayHistory.spotify_track_id == track_id,
                     SpotifyPlayHistory.played_at == played_at
                 ).first()
@@ -860,6 +936,7 @@ async def sync_recently_played(
                 external_urls = track.get("external_urls") or {}
 
                 history_record = SpotifyPlayHistory(
+                    user_id=user_id,
                     spotify_track_id=track_id,
                     track_name=track.get("name") or "Unknown",
                     artist_names=artists,
@@ -880,14 +957,15 @@ async def sync_recently_played(
 
             # Generate music memories after new listening records arrive.
             # Runs in a worker thread because it makes a blocking
-            # Groq call and would otherwise freeze the event loop.
+            # AI call and would otherwise freeze the event loop.
             music_memory_result = None
 
             if saved_count > 0:
 
                 music_memory_result = await asyncio.to_thread(
                     generate_and_save_music_memory,
-                    db
+                    db,
+                    user_id
                 )
 
             return {
@@ -911,14 +989,11 @@ async def sync_recently_played(
             )
 
 
-# ==========================================
-# GET RECENTLY PLAYED FROM POSTGRESQL
-# ==========================================
-
-@router.get("/recently-played")
-def get_recently_played_from_database(
+@router.post("/recently-played/sync")
+async def sync_recently_played(
     limit: int = 50,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
     if not 1 <= limit <= 50:
         raise HTTPException(
@@ -926,8 +1001,34 @@ def get_recently_played_from_database(
             detail="Limit must be between 1 and 50"
         )
 
+    return await sync_recently_played_for_user(
+        limit,
+        db,
+        current_user.id
+    )
+
+
+# ==========================================
+# GET RECENTLY PLAYED FROM POSTGRESQL
+# (reads this user's saved songs, so the limit
+#  can be higher than Spotify's 50-track API limit)
+# ==========================================
+
+@router.get("/recently-played")
+def get_recently_played_from_database(
+    limit: int = 50,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    if not 1 <= limit <= 200:
+        raise HTTPException(
+            status_code=400,
+            detail="Limit must be between 1 and 200"
+        )
+
     records = (
         db.query(SpotifyPlayHistory)
+        .filter(SpotifyPlayHistory.user_id == current_user.id)
         .order_by(
             SpotifyPlayHistory.played_at.desc(),
             SpotifyPlayHistory.id.desc()
@@ -964,7 +1065,8 @@ def get_recently_played_from_database(
 @router.post("/sync-recently-played")
 async def sync_recently_played_alt(
     limit: int = 50,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
     if not 1 <= limit <= 50:
         raise HTTPException(
@@ -972,9 +1074,11 @@ async def sync_recently_played_alt(
             detail="Limit must be between 1 and 50."
         )
 
-    async with _sync_lock:
+    user_id = current_user.id
 
-        items = await fetch_recently_played(limit, db)
+    async with get_sync_lock(user_id):
+
+        items = await fetch_recently_played(limit, db, user_id)
 
         inserted = 0
         skipped = 0
@@ -993,6 +1097,7 @@ async def sync_recently_played_alt(
                 already_saved = (
                     db.query(SpotifyPlayHistory.id)
                     .filter(
+                        SpotifyPlayHistory.user_id == user_id,
                         SpotifyPlayHistory.spotify_track_id == track_id,
                         SpotifyPlayHistory.played_at == played_at,
                     )
@@ -1010,6 +1115,7 @@ async def sync_recently_played_alt(
 
                 db.add(
                     SpotifyPlayHistory(
+                        user_id=user_id,
                         spotify_track_id=track_id,
                         track_name=track.get("name") or "Unknown track",
                         artist_names=", ".join(
@@ -1050,7 +1156,8 @@ async def sync_recently_played_alt(
 def get_play_history(
     limit: int = 50,
     offset: int = 0,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
     if not 1 <= limit <= 200:
         raise HTTPException(
@@ -1066,6 +1173,7 @@ def get_play_history(
 
     rows = (
         db.query(SpotifyPlayHistory)
+        .filter(SpotifyPlayHistory.user_id == current_user.id)
         .order_by(SpotifyPlayHistory.played_at.desc())
         .offset(offset)
         .limit(limit)
@@ -1096,9 +1204,9 @@ def get_play_history(
 # 17. CURRENTLY PLAYING TRACK
 # ==========================================
 
-async def fetch_currently_playing_track(db: Session):
+async def fetch_currently_playing_track(db: Session, user_id: int):
 
-    access_token = await get_valid_access_token(db)
+    access_token = await get_valid_access_token(db, user_id)
 
     try:
         async with httpx.AsyncClient(timeout=15) as client:
@@ -1171,9 +1279,10 @@ async def fetch_currently_playing_track(db: Session):
 
 @router.get("/currently-playing")
 async def get_currently_playing(
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
-    track = await fetch_currently_playing_track(db)
+    track = await fetch_currently_playing_track(db, current_user.id)
 
     return {
         "is_playing": bool(track and track["is_playing"]),
@@ -1183,7 +1292,7 @@ async def get_currently_playing(
 
 # ==========================================
 # 18. AUTOMATIC SPOTIFY LISTENING HISTORY SYNC
-# (background task - start it from main.py, see lifespan example)
+# (background task - syncs EVERY connected user)
 # ==========================================
 
 async def spotify_auto_sync_loop():
@@ -1197,32 +1306,39 @@ async def spotify_auto_sync_loop():
         try:
             db = next(db_generator)
 
-            # Check whether Spotify is connected
-            connection = (
-                db.query(SpotifyConnection)
-                .filter(SpotifyConnection.id == 1)
-                .first()
-            )
-
-            if connection and connection.access_token:
-
-                # Reuse the existing sync route logic
-                result = await sync_recently_played(
-                    limit=50,
-                    db=db
+            # Find every user with a connected Spotify account
+            connected_user_ids = [
+                row.user_id
+                for row in (
+                    db.query(SpotifyConnection)
+                    .filter(SpotifyConnection.access_token.isnot(None))
+                    .all()
                 )
+            ]
 
-                if result["new_records_saved"] > 0:
-                    print(
-                        f"Spotify auto-sync: "
-                        f"{result['new_records_saved']} new songs saved."
+            if not connected_user_ids:
+                print("Spotify auto-sync: no connected accounts.")
+
+            for user_id in connected_user_ids:
+
+                try:
+                    result = await sync_recently_played_for_user(
+                        limit=50,
+                        db=db,
+                        user_id=user_id
                     )
 
-            else:
-                print("Spotify auto-sync: account not connected.")
+                    if result["new_records_saved"] > 0:
+                        print(
+                            f"Spotify auto-sync (user {user_id}): "
+                            f"{result['new_records_saved']} new songs saved."
+                        )
 
-        except HTTPException as error:
-            print("Spotify auto-sync:", error.detail)
+                except HTTPException as error:
+                    print(
+                        f"Spotify auto-sync (user {user_id}):",
+                        error.detail
+                    )
 
         except Exception as error:
             print("Spotify background sync error:", str(error))
@@ -1233,5 +1349,5 @@ async def spotify_auto_sync_loop():
 
             db_generator.close()
 
-        # Check again after 60 seconds
+        # Check again after the configured sync interval
         await asyncio.sleep(AUTO_SYNC_INTERVAL_SECONDS)

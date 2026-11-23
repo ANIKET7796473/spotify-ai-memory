@@ -17,7 +17,8 @@ from app.models import (
     Memory,
     ChatMessage,
     Song,
-    SpotifyPlayHistory
+    SpotifyPlayHistory,
+    User
 )
 
 from app.spotify_routes import (
@@ -25,6 +26,12 @@ from app.spotify_routes import (
     spotify_auto_sync_loop,
     fetch_currently_playing_track
 )
+
+from app.auth_routes import router as auth_router
+
+# Dependency that returns the logged-in user from the JWT token
+from app.security import get_current_user
+
 from app.database import Base, engine, get_db
 from app.ai_engine import generate_response, extract_memories
 
@@ -63,12 +70,10 @@ async def lifespan(app: FastAPI):
 
     print("ChromaDB startup indexing skipped.")
 
-    # Start automatic Spotify background sync
-    spotify_task = asyncio.create_task(
-        spotify_auto_sync_loop()
-    )
+    # Start automatic Spotify listening history sync
+    spotify_task = asyncio.create_task(spotify_auto_sync_loop())
 
-    print("Spotify automatic sync is running.")
+    print("Spotify automatic sync is enabled.")
 
     if FRONTEND_INDEX.exists():
         print("MelodyMind React dashboard is ready.")
@@ -80,13 +85,16 @@ async def lifespan(app: FastAPI):
         yield
 
     finally:
-        # Stop background task when FastAPI shuts down
-        spotify_task.cancel()
+        # Stop background task only if it was started
+        if spotify_task is not None:
+            spotify_task.cancel()
 
-        try:
-            await spotify_task
-        except asyncio.CancelledError:
-            print("Spotify automatic sync stopped.")
+            try:
+                await spotify_task
+            except asyncio.CancelledError:
+                print("Spotify automatic sync stopped.")
+
+        print("MelodyMind application shutdown complete.")
 
 
 # ==========================================
@@ -99,7 +107,11 @@ app = FastAPI(
     version="2.5.0",
     lifespan=lifespan
 )
+
 app.include_router(spotify_router)
+
+app.include_router(auth_router)
+
 
 # ==========================================
 # CORS CONFIGURATION
@@ -219,12 +231,14 @@ def health_check():
 @app.post("/api/memories", status_code=201)
 def create_memory(
     memory: MemoryCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
 
     try:
 
         new_memory = Memory(
+            user_id=current_user.id,
             title=memory.title,
             content=memory.content,
             category=memory.category,
@@ -262,10 +276,13 @@ def create_memory(
 @app.get("/api/memories")
 def get_memories(
     category: str = "All",
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
 
-    query = db.query(Memory)
+    query = db.query(Memory).filter(
+        Memory.user_id == current_user.id
+    )
 
     if category.lower() != "all":
 
@@ -285,11 +302,13 @@ def get_memories(
 @app.get("/api/memories/{memory_id}")
 def get_memory(
     memory_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
 
     memory = db.query(Memory).filter(
-        Memory.id == memory_id
+        Memory.id == memory_id,
+        Memory.user_id == current_user.id
     ).first()
 
     if not memory:
@@ -310,11 +329,13 @@ def get_memory(
 def update_memory(
     memory_id: int,
     memory_data: MemoryUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
 
     memory = db.query(Memory).filter(
-        Memory.id == memory_id
+        Memory.id == memory_id,
+        Memory.user_id == current_user.id
     ).first()
 
     if not memory:
@@ -363,11 +384,13 @@ def update_memory(
 @app.delete("/api/memories/{memory_id}")
 def delete_memory(
     memory_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
 
     memory = db.query(Memory).filter(
-        Memory.id == memory_id
+        Memory.id == memory_id,
+        Memory.user_id == current_user.id
     ).first()
 
     if not memory:
@@ -436,7 +459,8 @@ def delete_memory(
 @app.post("/api/chat", status_code=201)
 async def chat_with_ai(
     request: ChatRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
 
     message = request.message.strip()
@@ -492,6 +516,7 @@ async def chat_with_ai(
             existing_memory = (
                 db.query(Memory)
                 .filter(
+                    Memory.user_id == current_user.id,
                     func.lower(Memory.title) == title.lower(),
                     func.lower(Memory.category) == category.lower()
                 )
@@ -506,7 +531,8 @@ async def chat_with_ai(
                     title=title,
                     content=content,
                     category=category,
-                    artist=artist
+                    artist=artist,
+                    user_id=current_user.id
                 )
 
                 if similar_memory:
@@ -526,7 +552,8 @@ async def chat_with_ai(
                         candidate_memory = (
                             db.query(Memory)
                             .filter(
-                                Memory.id == candidate_id
+                                Memory.id == candidate_id,
+                                Memory.user_id == current_user.id
                             )
                             .first()
                         )
@@ -589,6 +616,7 @@ async def chat_with_ai(
             else:
 
                 new_memory = Memory(
+                    user_id=current_user.id,
                     title=title,
                     content=content,
                     category=category,
@@ -627,6 +655,7 @@ async def chat_with_ai(
 
         recent_chats = (
             db.query(ChatMessage)
+            .filter(ChatMessage.user_id == current_user.id)
             .order_by(
                 ChatMessage.created_at.desc(),
                 ChatMessage.id.desc()
@@ -657,7 +686,10 @@ async def chat_with_ai(
         # 1. Get currently playing song
 
         try:
-            current_track = await fetch_currently_playing_track(db)
+            current_track = await fetch_currently_playing_track(
+                db,
+                current_user.id
+            )
 
             if current_track and current_track.get("is_playing"):
 
@@ -683,9 +715,11 @@ async def chat_with_ai(
 
 
         # 2. Get recent listening history from PostgreSQL
+        #    (only this user's history)
 
         recent_tracks = (
             db.query(SpotifyPlayHistory)
+            .filter(SpotifyPlayHistory.user_id == current_user.id)
             .order_by(
                 SpotifyPlayHistory.played_at.desc(),
                 SpotifyPlayHistory.id.desc()
@@ -737,6 +771,7 @@ async def chat_with_ai(
         answer = await asyncio.to_thread(
             generate_response,
             message,
+            current_user.id,
             conversation_history=conversation_history,
             music_context=music_context,
             playback_device_id=request.playback_device_id
@@ -752,6 +787,7 @@ async def chat_with_ai(
         # STEP 10: SAVE CHAT HISTORY
 
         saved_chat = ChatMessage(
+            user_id=current_user.id,
             user_message=message,
             ai_response=answer
         )
@@ -816,12 +852,16 @@ async def chat_with_ai(
 
 @app.get("/api/chats")
 def get_chats(
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
 
-    return db.query(ChatMessage).order_by(
-        ChatMessage.created_at.desc()
-    ).all()
+    return (
+        db.query(ChatMessage)
+        .filter(ChatMessage.user_id == current_user.id)
+        .order_by(ChatMessage.created_at.desc())
+        .all()
+    )
 
 
 # ==========================================
@@ -830,22 +870,28 @@ def get_chats(
 
 @app.get("/api/chat/stats")
 def get_chat_stats(
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
 
-    total_chats = db.query(
-        func.count(ChatMessage.id)
-    ).scalar()
+    total_chats = (
+        db.query(func.count(ChatMessage.id))
+        .filter(ChatMessage.user_id == current_user.id)
+        .scalar()
+    )
 
-    total_memories = db.query(
-        func.count(Memory.id)
-    ).scalar()
+    total_memories = (
+        db.query(func.count(Memory.id))
+        .filter(Memory.user_id == current_user.id)
+        .scalar()
+    )
 
     category_counts = (
         db.query(
             Memory.category,
             func.count(Memory.id)
         )
+        .filter(Memory.user_id == current_user.id)
         .group_by(Memory.category)
         .all()
     )
@@ -869,13 +915,12 @@ def get_chat_stats(
 @app.post("/api/songs", status_code=201)
 def create_song(
     song_data: SongCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
-
     title = song_data.title.strip()
 
     if not title:
-
         raise HTTPException(
             status_code=400,
             detail="Song title cannot be empty"
@@ -883,18 +928,17 @@ def create_song(
 
     artist = (song_data.artist or "").strip() or None
 
+    # Check duplicates only for the logged-in user
     duplicate_query = db.query(Song).filter(
+        Song.user_id == current_user.id,
         func.lower(Song.title) == title.lower()
     )
 
     if artist:
-
         duplicate_query = duplicate_query.filter(
             func.lower(Song.artist) == artist.lower()
         )
-
     else:
-
         duplicate_query = duplicate_query.filter(
             (Song.artist.is_(None)) | (Song.artist == "")
         )
@@ -902,10 +946,10 @@ def create_song(
     existing = duplicate_query.first()
 
     if existing:
-
         return existing
 
     song = Song(
+        user_id=current_user.id,
         title=title,
         artist=artist,
         album=song_data.album,
@@ -917,19 +961,13 @@ def create_song(
     )
 
     try:
-
         db.add(song)
-
         db.commit()
-
         db.refresh(song)
-
         return song
 
     except Exception as error:
-
         db.rollback()
-
         raise HTTPException(
             status_code=500,
             detail=f"Could not save song: {str(error)}"
@@ -940,19 +978,20 @@ def create_song(
 def get_songs(
     wishlist: bool | None = None,
     search: str | None = None,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
-
-    query = db.query(Song)
+    # Only show this user's songs
+    query = db.query(Song).filter(
+        Song.user_id == current_user.id
+    )
 
     if wishlist is not None:
-
         query = query.filter(
             Song.is_wishlisted == wishlist
         )
 
     if search and search.strip():
-
         term = f"%{search.strip()}%"
 
         query = query.filter(
@@ -967,28 +1006,29 @@ def get_songs(
     ).all()
 
 
-# IMPORTANT: "/api/songs/stats" must be declared BEFORE
-# "/api/songs/{song_id}", otherwise FastAPI treats "stats"
-# as a song_id and returns a 422 error.
-
+# IMPORTANT: Keep stats before /{song_id}
 @app.get("/api/songs/stats")
 def get_song_stats(
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
-
     total = db.query(
         func.count(Song.id)
+    ).filter(
+        Song.user_id == current_user.id
     ).scalar() or 0
 
     wishlisted = db.query(
         func.count(Song.id)
     ).filter(
-        Song.is_wishlisted == True
+        Song.user_id == current_user.id,
+        Song.is_wishlisted.is_(True)
     ).scalar() or 0
 
     discovered = db.query(
         func.count(Song.id)
     ).filter(
+        Song.user_id == current_user.id,
         Song.status == "discovered"
     ).scalar() or 0
 
@@ -1002,15 +1042,15 @@ def get_song_stats(
 @app.get("/api/songs/{song_id}")
 def get_song(
     song_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
-
     song = db.query(Song).filter(
-        Song.id == song_id
+        Song.id == song_id,
+        Song.user_id == current_user.id
     ).first()
 
     if not song:
-
         raise HTTPException(
             status_code=404,
             detail="Song not found"
@@ -1023,40 +1063,35 @@ def get_song(
 def update_song(
     song_id: int,
     song_data: SongUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
-
     song = db.query(Song).filter(
-        Song.id == song_id
+        Song.id == song_id,
+        Song.user_id == current_user.id
     ).first()
 
     if not song:
-
         raise HTTPException(
             status_code=404,
             detail="Song not found"
         )
 
     try:
-
         update_data = song_data.model_dump(
             exclude_unset=True
         )
 
         for field, value in update_data.items():
-
             setattr(song, field, value)
 
         db.commit()
-
         db.refresh(song)
 
         return song
 
     except Exception as error:
-
         db.rollback()
-
         raise HTTPException(
             status_code=500,
             detail=f"Could not update song: {str(error)}"
@@ -1066,24 +1101,22 @@ def update_song(
 @app.delete("/api/songs/{song_id}")
 def delete_song(
     song_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
-
     song = db.query(Song).filter(
-        Song.id == song_id
+        Song.id == song_id,
+        Song.user_id == current_user.id
     ).first()
 
     if not song:
-
         raise HTTPException(
             status_code=404,
             detail="Song not found"
         )
 
     try:
-
         db.delete(song)
-
         db.commit()
 
         return {
@@ -1092,9 +1125,7 @@ def delete_song(
         }
 
     except Exception as error:
-
         db.rollback()
-
         raise HTTPException(
             status_code=500,
             detail=f"Could not delete song: {str(error)}"

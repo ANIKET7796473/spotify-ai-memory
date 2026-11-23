@@ -1,113 +1,207 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { spotifyAPI } from "./api";
 
-function SpotifyPlayer() {
+function SpotifyPlayer({ onDeviceReady }) {
   const [player, setPlayer] = useState(null);
   const [deviceId, setDeviceId] = useState(null);
   const [status, setStatus] = useState("Initializing...");
   const [error, setError] = useState("");
 
+  const callbackRef = useRef(onDeviceReady);
+
+  useEffect(() => {
+    callbackRef.current = onDeviceReady;
+  }, [onDeviceReady]);
+
   useEffect(() => {
     let spotifyPlayer;
+    let cancelled = false;
+    let sdkTimeout;
 
-    const initializePlayer = () => {
-      if (!window.Spotify) {
-        setError("Spotify SDK could not be loaded.");
-        return;
-      }
+    const initializePlayer = async () => {
+      if (cancelled || !window.Spotify?.Player) return;
 
-      spotifyPlayer = new window.Spotify.Player({
-        name: "MelodyMind Web Player",
+      try {
+        setStatus("Getting Spotify token...");
+        setError("");
 
-        getOAuthToken: async (callback) => {
-          try {
-            const data = await spotifyAPI.getWebPlayerToken();
-            callback(data.access_token);
-          } catch (err) {
-            setError(err.message);
+        spotifyPlayer = new window.Spotify.Player({
+          name: "MelodyMind Web Player",
+
+          getOAuthToken: async (callback) => {
+            try {
+              const data = await spotifyAPI.getWebPlayerToken();
+
+              if (!data?.access_token) {
+                throw new Error("Spotify access token missing.");
+              }
+
+              callback(data.access_token);
+            } catch (err) {
+              setError(err.message);
+              setStatus("Token error");
+            }
+          },
+
+          volume: 0.5,
+        });
+
+        setPlayer(spotifyPlayer);
+        setStatus("Connecting to Spotify...");
+
+        spotifyPlayer.addListener("ready", ({ device_id }) => {
+          if (cancelled) return;
+
+          setDeviceId(device_id);
+          callbackRef.current?.(device_id);
+          setStatus("Ready to play");
+          setError("");
+
+          console.log("MelodyMind Spotify device ready");
+        });
+
+        spotifyPlayer.addListener("not_ready", () => {
+          setDeviceId(null);
+          callbackRef.current?.(null);
+          setStatus("Device disconnected");
+        });
+
+        spotifyPlayer.addListener(
+          "initialization_error",
+          ({ message }) => {
+            setError(message);
+            setStatus("Initialization failed");
           }
-        },
+        );
 
-        volume: 0.5,
-      });
+        spotifyPlayer.addListener(
+          "authentication_error",
+          ({ message }) => {
+            setError(message);
+            setStatus("Authentication failed");
+          }
+        );
 
-      spotifyPlayer.addListener("ready", ({ device_id }) => {
-        setDeviceId(device_id);
-        setStatus("Ready to connect");
-        console.log("Spotify device ID:", device_id);
-      });
+        spotifyPlayer.addListener("account_error", ({ message }) => {
+          setError(message);
+          setStatus("Account error");
+        });
 
-      spotifyPlayer.addListener("not_ready", () => {
-        setStatus("Device is offline");
-      });
+        spotifyPlayer.addListener("playback_error", ({ message }) => {
+          setError(message);
+          setStatus("Playback error");
+        });
 
-      spotifyPlayer.addListener("initialization_error", ({ message }) => {
-        setError(message);
-      });
+        const connected = await spotifyPlayer.connect();
 
-      spotifyPlayer.addListener("authentication_error", ({ message }) => {
-        setError(message);
-      });
+        if (cancelled) return;
 
-      spotifyPlayer.addListener("account_error", ({ message }) => {
-        setError(message);
-      });
-
-      spotifyPlayer.addListener("playback_error", ({ message }) => {
-        setError(message);
-      });
-
-      spotifyPlayer.connect().then((success) => {
-        if (!success) {
+        if (!connected) {
           setStatus("Connection failed");
+          setError("Spotify could not connect. Try reconnecting.");
         }
-      });
-
-      setPlayer(spotifyPlayer);
+      } catch (err) {
+        if (!cancelled) {
+          setStatus("Player error");
+          setError(err.message);
+        }
+      }
     };
 
-    if (window.Spotify) {
+    const handleSDKReady = () => {
+      clearTimeout(sdkTimeout);
+      initializePlayer();
+    };
+
+    if (window.Spotify?.Player) {
       initializePlayer();
     } else {
-      window.onSpotifyWebPlaybackSDKReady = initializePlayer;
+      window.onSpotifyWebPlaybackSDKReady = handleSDKReady;
+
+      sdkTimeout = setTimeout(() => {
+        if (!window.Spotify?.Player && !cancelled) {
+          setStatus("SDK loading failed");
+          setError("Spotify SDK did not load. Check your internet connection.");
+        }
+      }, 15000);
     }
 
     return () => {
-      window.onSpotifyWebPlaybackSDKReady = null;
+      cancelled = true;
+      clearTimeout(sdkTimeout);
+
       if (spotifyPlayer) {
         spotifyPlayer.disconnect();
       }
+
+      callbackRef.current?.(null);
     };
   }, []);
 
-  const connectPlayer = async () => {
-    if (!player) return;
+  const reconnectPlayer = async () => {
+    try {
+      setError("");
+      setStatus("Checking Spotify connection...");
 
-    setError("");
-    setStatus("Connecting...");
+      const statusData = await spotifyAPI.getStatus();
 
-    const success = await player.connect();
+      // This MelodyMind user has not connected Spotify yet:
+      // send them to Spotify's authorization page.
+      if (!statusData?.connected) {
+        setStatus("Opening Spotify authorization...");
 
-    if (success) {
-      setStatus("Connected");
-    } else {
+        const loginData = await spotifyAPI.getLoginUrl();
+
+        if (!loginData?.url) {
+          throw new Error("Spotify authorization URL not received.");
+        }
+
+        window.location.href = loginData.url;
+        return;
+      }
+
+      if (!player) {
+        window.location.reload();
+        return;
+      }
+
+      setStatus("Reconnecting player...");
+
+      const connected = await player.connect();
+
+      if (!connected) {
+        setStatus("Connection failed");
+        setError("Spotify could not reconnect.");
+      }
+    } catch (err) {
       setStatus("Connection failed");
+      setError(err.message || "Could not connect Spotify.");
     }
   };
 
   return (
-    <div className="spotify-player">
-      <h2>{"\u{1F3B5}"} MelodyMind Spotify Player</h2>
+    <div style={{ padding: "15px 0" }}>
+      <h2>🎵 MelodyMind Spotify Player</h2>
 
-      <p>Status: {status}</p>
+      <p>
+        <strong>Status:</strong> {status}
+      </p>
 
-      {deviceId && <p>Device ID: {deviceId}</p>}
+      {deviceId && (
+        <p style={{ color: "#16c784" }}>
+          Spotify browser device is ready.
+        </p>
+      )}
 
-      <button onClick={connectPlayer} disabled={!player}>
+      {error && (
+        <p style={{ color: "#ff5555" }}>
+          {error}
+        </p>
+      )}
+
+      <button onClick={reconnectPlayer}>
         Reconnect Spotify
       </button>
-
-      {error && <p style={{ color: "red" }}>{error}</p>}
     </div>
   );
 }

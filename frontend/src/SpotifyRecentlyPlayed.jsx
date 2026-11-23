@@ -1,4 +1,3 @@
-
 import {
   useCallback,
   useEffect,
@@ -6,11 +5,18 @@ import {
   useState
 } from "react";
 
+import { spotifyAPI, authStorage } from "./api";
+
 const API_BASE =
   import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 
-const AUTO_SYNC_INTERVAL_MS = 60000;
 const DASHBOARD_REFRESH_INTERVAL_MS = 15000;
+
+// Builds the Authorization header only when a token exists
+function authHeaders() {
+  const token = authStorage.getToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
 
 export default function SpotifyRecentlyPlayed() {
   const [tracks, setTracks] = useState([]);
@@ -19,15 +25,17 @@ export default function SpotifyRecentlyPlayed() {
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [lastAutoSync, setLastAutoSync] = useState(null);
 
   const isSyncingRef = useRef(false);
   const mountedRef = useRef(true);
 
-  // 1. Load songs from PostgreSQL
+  // 1. Load songs from PostgreSQL (up to 200)
   const loadTracks = useCallback(async () => {
     const response = await fetch(
-      `${API_BASE}/api/spotify/recently-played?limit=50`
+      `${API_BASE}/api/spotify/recently-played?limit=200`,
+      {
+        headers: authHeaders()
+      }
     );
 
     if (!response.ok) {
@@ -45,17 +53,9 @@ export default function SpotifyRecentlyPlayed() {
     return data;
   }, []);
 
-  // 2. Check Spotify connection
+  // 2. Check Spotify connection (uses authenticated API helper)
   const checkConnection = useCallback(async () => {
-    const response = await fetch(
-      `${API_BASE}/api/spotify/status`
-    );
-
-    if (!response.ok) {
-      throw new Error("Could not check Spotify connection.");
-    }
-
-    const data = await response.json();
+    const data = await spotifyAPI.getStatus();
     const isConnected = data.connected === true;
 
     if (mountedRef.current) {
@@ -65,12 +65,13 @@ export default function SpotifyRecentlyPlayed() {
     return isConnected;
   }, []);
 
-  // 3. Common Spotify sync function
+  // 3. Spotify sync function (Spotify returns at most 50 tracks per call)
   const performSync = useCallback(async () => {
     const response = await fetch(
       `${API_BASE}/api/spotify/recently-played/sync?limit=50`,
       {
-        method: "POST"
+        method: "POST",
+        headers: authHeaders()
       }
     );
 
@@ -129,33 +130,22 @@ export default function SpotifyRecentlyPlayed() {
     }
   }, [checkConnection, performSync]);
 
-  // 5. Automatic Spotify sync
-  const autoSyncTracks = useCallback(async () => {
-    if (!connected || isSyncingRef.current) return;
-
-    isSyncingRef.current = true;
-
+  // 5. Connect Spotify (fetches the login URL with the JWT, then redirects)
+  const connectSpotify = async () => {
     try {
-      const data = await performSync();
+      setError("");
 
-      if (mountedRef.current) {
-        setLastAutoSync(new Date());
+      const data = await spotifyAPI.getLoginUrl();
 
-        if (data.new_records_saved > 0) {
-          setMessage(
-            `${data.new_records_saved} new plays automatically saved to PostgreSQL.`
-          );
-        }
+      if (!data?.url) {
+        throw new Error("Spotify login URL not received.");
       }
 
-      console.log("Automatic Spotify sync completed:", data);
-
+      window.location.href = data.url;
     } catch (err) {
-      console.error("Automatic Spotify sync error:", err);
-    } finally {
-      isSyncingRef.current = false;
+      setError(err.message || "Could not connect Spotify.");
     }
-  }, [connected, performSync]);
+  };
 
   // 6. Initial connection and database loading
   useEffect(() => {
@@ -187,23 +177,23 @@ export default function SpotifyRecentlyPlayed() {
     };
   }, [checkConnection, loadTracks]);
 
-  // 7. Automatic Spotify sync every 60 seconds
-  useEffect(() => {
-    if (!connected) return;
-
-    // Sync immediately after connection
-    autoSyncTracks();
-
-    const intervalId = setInterval(() => {
-      autoSyncTracks();
-    }, AUTO_SYNC_INTERVAL_MS);
-
-    return () => {
-      clearInterval(intervalId);
-    };
-  }, [connected, autoSyncTracks]);
+  // 7. Automatic Spotify sync every 60 seconds (disabled for now)
+  // useEffect(() => {
+  //   if (!connected) return;
+  //
+  //   autoSyncTracks();
+  //
+  //   const intervalId = setInterval(() => {
+  //     autoSyncTracks();
+  //   }, AUTO_SYNC_INTERVAL_MS);
+  //
+  //   return () => {
+  //     clearInterval(intervalId);
+  //   };
+  // }, [connected, autoSyncTracks]);
 
   // 8. Refresh dashboard from PostgreSQL every 15 seconds
+  // (reads from your own database only, no Spotify requests)
   useEffect(() => {
     const intervalId = setInterval(() => {
       loadTracks().catch((err) => {
@@ -243,22 +233,6 @@ export default function SpotifyRecentlyPlayed() {
           <p>
             Recently played songs stored in your PostgreSQL database.
           </p>
-
-          {connected && (
-            <small>
-              Auto-sync every 60 seconds
-              {lastAutoSync && (
-                <>
-                  {" · Last synced "}
-                  {lastAutoSync.toLocaleTimeString([], {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                    second: "2-digit"
-                  })}
-                </>
-              )}
-            </small>
-          )}
         </div>
 
         <button
@@ -290,12 +264,12 @@ export default function SpotifyRecentlyPlayed() {
             Connect your account to sync your listening history.
           </p>
 
-          <a
+          <button
             className="primary-button"
-            href={`${API_BASE}/api/spotify/login`}
+            onClick={connectSpotify}
           >
             Connect Spotify
-          </a>
+          </button>
         </div>
       )}
 
@@ -308,8 +282,8 @@ export default function SpotifyRecentlyPlayed() {
           <h3>No saved songs yet</h3>
 
           <p>
-            Play songs on Spotify. Your listening history
-            will be collected automatically.
+            Play songs on Spotify, then press Sync Spotify
+            to save them to your history.
           </p>
         </div>
       ) : (

@@ -1,4 +1,3 @@
-
 from sqlalchemy import (
     Column,
     Integer,
@@ -6,6 +5,7 @@ from sqlalchemy import (
     Text,
     DateTime,
     Boolean,
+    ForeignKey,
     func
 )
 
@@ -13,13 +13,21 @@ from app.database import Base
 
 
 # ==========================================
-# MEMORY MODEL - EXISTING
+# MEMORY MODEL - NOW OWNED BY A USER
 # ==========================================
 
 class Memory(Base):
     __tablename__ = "memories"
 
     id = Column(Integer, primary_key=True, index=True)
+
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id"),
+        nullable=False,
+        index=True
+    )
+
     title = Column(String(255), nullable=False)
     content = Column(Text, nullable=False)
     category = Column(String(100), default="general")
@@ -40,13 +48,21 @@ class Memory(Base):
 
 
 # ==========================================
-# CHAT MESSAGE MODEL - EXISTING
+# CHAT MESSAGE MODEL - NOW OWNED BY A USER
 # ==========================================
 
 class ChatMessage(Base):
     __tablename__ = "chat_messages"
 
     id = Column(Integer, primary_key=True, index=True)
+
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id"),
+        nullable=False,
+        index=True
+    )
+
     user_message = Column(Text, nullable=False)
     ai_response = Column(Text, nullable=False)
 
@@ -58,13 +74,20 @@ class ChatMessage(Base):
 
 
 # ==========================================
-# SONG MODEL - ADDITIONAL
+# SONG MODEL - NOW OWNED BY A USER
 # ==========================================
 
 class Song(Base):
     __tablename__ = "songs"
 
     id = Column(Integer, primary_key=True, index=True)
+
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id"),
+        nullable=False,
+        index=True
+    )
 
     title = Column(String(255), nullable=False, index=True)
     artist = Column(String(255), nullable=True)
@@ -98,14 +121,23 @@ class Song(Base):
         nullable=False
     )
 
+
 # ==========================================
-# SPOTIFY CONNECTION MODEL - NEW
+# SPOTIFY CONNECTION MODEL - ONE PER USER
 # ==========================================
 
 class SpotifyConnection(Base):
     __tablename__ = "spotify_connections"
 
-    id = Column(Integer, primary_key=True, default=1)
+    id = Column(Integer, primary_key=True, index=True)
+
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id"),
+        nullable=False,
+        unique=True,
+        index=True
+    )
 
     spotify_user_id = Column(String(255), nullable=True)
     display_name = Column(String(255), nullable=True)
@@ -119,7 +151,6 @@ class SpotifyConnection(Base):
     scope = Column(Text, nullable=True)
 
     expires_at = Column(DateTime(timezone=True), nullable=True)
-
     pending_state = Column(String(255), nullable=True)
 
     connected_at = Column(
@@ -135,10 +166,22 @@ class SpotifyConnection(Base):
         nullable=False
     )
 
+
+# ==========================================
+# SPOTIFY PLAY HISTORY MODEL - NOW OWNED BY A USER
+# ==========================================
+
 class SpotifyPlayHistory(Base):
     __tablename__ = "spotify_play_history"
 
     id = Column(Integer, primary_key=True, index=True)
+
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id"),
+        nullable=False,
+        index=True
+    )
 
     spotify_track_id = Column(String(100), nullable=False, index=True)
     track_name = Column(String(500), nullable=False)
@@ -155,6 +198,46 @@ class SpotifyPlayHistory(Base):
 
     created_at = Column(
         DateTime,
+        server_default=func.now(),
+        nullable=False
+    )
+
+
+# ==========================================
+# USER MODEL - AUTHENTICATION
+# ==========================================
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    email = Column(
+        String(255),
+        unique=True,
+        index=True,
+        nullable=False
+    )
+
+    password_hash = Column(
+        String(255),
+        nullable=False
+    )
+
+    role = Column(
+        String(20),
+        default="user",
+        nullable=False
+    )
+
+    is_active = Column(
+        Boolean,
+        default=True,
+        nullable=False
+    )
+
+    created_at = Column(
+        DateTime(timezone=True),
         server_default=func.now(),
         nullable=False
     )

@@ -3,6 +3,7 @@ import { memoriesAPI, chatAPI, healthAPI } from "./api";
 import SongLibrary from "./SongLibrary";
 import "./App.css";
 import SpotifyRecentlyPlayed from "./SpotifyRecentlyPlayed";
+import SpotifyPlayer from "./SpotifyPlayer";
 
 const NAV_ITEMS = [
   { id: "overview", icon: "▦", label: "Overview" },
@@ -56,6 +57,9 @@ function App() {
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
   const messagesEndRef = useRef(null);
+
+  // Spotify Web Playback SDK device ID (set by <SpotifyPlayer />)
+  const [playbackDeviceId, setPlaybackDeviceId] = useState(null);
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -279,7 +283,8 @@ function App() {
     ]);
 
     try {
-      const result = await chatAPI.sendMessage(text);
+      // Pass the Spotify device ID so the backend can play on this browser
+      const result = await chatAPI.sendMessage(text, playbackDeviceId);
 
       setChats((previous) => [
         ...previous.filter((chat) => chat.id !== temporaryId),
@@ -877,6 +882,8 @@ function App() {
           </div>
         ) : (
           <div className="page-content">
+            <SpotifyPlayer onDeviceReady={setPlaybackDeviceId} />
+
             {activePage === "overview" && renderOverview()}
             {activePage === "memories" && renderMemories()}
 

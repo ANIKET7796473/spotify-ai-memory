@@ -1,3 +1,4 @@
+import os
 import sys
 from contextlib import redirect_stdout
 
@@ -22,6 +23,24 @@ with redirect_stdout(sys.stderr):
 # ==========================================
 
 mcp = FastMCP("MelodyMind MCP Server")
+
+
+# ==========================================
+# AUTHENTICATED USER (SUPPLIED BY THE BACKEND)
+# ==========================================
+
+def get_authenticated_user_id() -> int:
+    """Read the trusted user ID supplied by the FastAPI backend."""
+
+    user_id = os.getenv("MELODY_MIND_USER_ID")
+
+    if not user_id:
+        raise RuntimeError("Authenticated user ID is missing.")
+
+    try:
+        return int(user_id)
+    except ValueError:
+        raise RuntimeError("Invalid authenticated user ID.")
 
 
 # ==========================================
@@ -56,8 +75,11 @@ def search_memories(question: str, limit: int = 5) -> dict:
 
     try:
 
+        user_id = get_authenticated_user_id()
+
         memories = retrieve_relevant_memories(
             question.strip(),
+            user_id=user_id,
             limit=limit
         )
 
@@ -95,11 +117,12 @@ def get_recently_played(limit: int = 10) -> dict:
 
         db_generator, db = get_database_session()
 
+        user_id = get_authenticated_user_id()
+
         records = (
             db.query(SpotifyPlayHistory)
-            .order_by(
-                SpotifyPlayHistory.id.desc()
-            )
+            .filter(SpotifyPlayHistory.user_id == user_id)
+            .order_by(SpotifyPlayHistory.id.desc())
             .limit(limit)
             .all()
         )
@@ -162,7 +185,10 @@ def save_memory(
 
         db_generator, db = get_database_session()
 
+        user_id = get_authenticated_user_id()
+
         new_memory = Memory(
+            user_id=user_id,
             title=title.strip(),
             content=content.strip(),
             category=category.strip() or "music",
@@ -230,9 +256,12 @@ async def play_song(
 
     try:
 
+        user_id = get_authenticated_user_id()
+
         # Await asynchronous Spotify playback
         result = await spotify_play_song(
             song_name.strip(),
+            user_id,
             artist.strip(),
             device_id.strip() or None
         )

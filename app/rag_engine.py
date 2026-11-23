@@ -93,6 +93,7 @@ def index_all_memories(db):
 
         metadatas.append({
             "memory_id": str(memory.id),
+            "user_id": int(memory.user_id),
             "title": str(memory.title or ""),
             "category": str(memory.category or ""),
             "artist": str(memory.artist or "")
@@ -118,20 +119,27 @@ def index_all_memories(db):
 
 
 # ==========================================
-# RETRIEVE RELEVANT MEMORIES
+# RETRIEVE RELEVANT MEMORIES (ONLY FOR ONE USER)
 # ==========================================
 
-def retrieve_relevant_memories(question, limit=3):
+def retrieve_relevant_memories(question, user_id, limit=3):
 
     """
     Search ChromaDB for memories
     relevant to the user's question.
+    Only this user's memories are searched.
     """
 
     if not question or not question.strip():
         return []
 
-    total_memories = collection.count()
+    # Count only this user's memories
+    user_memories = collection.get(
+        where={"user_id": int(user_id)},
+        include=["metadatas"]
+    )
+
+    total_memories = len(user_memories["ids"])
 
     if total_memories == 0:
         return []
@@ -144,10 +152,11 @@ def retrieve_relevant_memories(question, limit=3):
     ).tolist()
 
 
-    # Search ChromaDB
+    # Search ChromaDB (only this user's memories)
     results = collection.query(
         query_embeddings=[question_embedding],
-        n_results=min(limit, total_memories)
+        n_results=min(limit, total_memories),
+        where={"user_id": int(user_id)}
     )
 
 
@@ -160,7 +169,7 @@ def retrieve_relevant_memories(question, limit=3):
     return documents[0]
 
 # ==========================================
-# FIND SIMILAR EXISTING MEMORY
+# FIND SIMILAR EXISTING MEMORY (ONLY FOR ONE USER)
 # ==========================================
 
 
@@ -168,6 +177,7 @@ def find_similar_memory(
     title,
     content,
     category,
+    user_id,
     artist=None,
     threshold=0.40
 ):
@@ -175,9 +185,14 @@ def find_similar_memory(
     if not content or not content.strip():
         return None
 
-    # Search only within the same category
+    # Search only within the same user's memories AND the same category
     category_records = collection.get(
-        where={"category": category},
+        where={
+            "$and": [
+                {"user_id": int(user_id)},
+                {"category": category}
+            ]
+        },
         include=["metadatas"]
     )
 
@@ -200,11 +215,16 @@ def find_similar_memory(
         convert_to_numpy=True
     ).tolist()
 
-    # Search multiple memories in the same category
+    # Search multiple memories of this user in the same category
     results = collection.query(
         query_embeddings=[embedding],
         n_results=min(5, total_records),
-        where={"category": category}
+        where={
+            "$and": [
+                {"user_id": int(user_id)},
+                {"category": category}
+            ]
+        }
     )
 
     if not results["ids"] or not results["ids"][0]:
@@ -225,26 +245,16 @@ def find_similar_memory(
 
 def rebuild_chroma_index(db):
     """
-    Rebuild ChromaDB using the current PostgreSQL records.
+    Safely update ChromaDB using PostgreSQL records.
 
-    This removes stale vector records and recreates
-    the index from the latest PostgreSQL data.
+    Existing vectors are preserved.
+    Existing records are updated with user_id metadata.
     """
 
-    # Get all existing ChromaDB IDs
-    existing_records = collection.get()
-
-    existing_ids = existing_records.get("ids", [])
-
-    # Delete old vector records
-    if existing_ids:
-        collection.delete(ids=existing_ids)
-
-    # Re-index all PostgreSQL memories
     total_indexed = index_all_memories(db)
 
     return {
-        "deleted_old_vectors": len(existing_ids),
+        "deleted_old_vectors": 0,
         "indexed_memories": total_indexed,
         "status": "success"
     }

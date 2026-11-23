@@ -1,3 +1,4 @@
+import asyncio
 import os
 import json
 import re
@@ -20,26 +21,27 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 load_dotenv(BASE_DIR / ".env", override=True)
 
-GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
-if not GROQ_API_KEY:
+if not GEMINI_API_KEY:
     raise ValueError(
-        "GROQ_API_KEY is missing from your root .env file."
+        "GEMINI_API_KEY is missing from your root .env file."
     )
+
+# Set GEMINI_MODEL in .env to a model ID your API key can access.
+MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
 
 
 # ==========================================
-# GROQ CLIENT
+# GEMINI CLIENT (OpenAI-compatible endpoint)
 # ==========================================
 
 client = OpenAI(
-    api_key=GROQ_API_KEY,
-    base_url="https://api.groq.com/openai/v1",
+    api_key=GEMINI_API_KEY,
+    base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
     timeout=60.0,
     max_retries=2
 )
-
-MODEL_NAME = "openai/gpt-oss-20b"
 
 # Tools exposed to the model.
 # save_memory is intentionally excluded because the chat endpoint
@@ -55,7 +57,7 @@ ALLOWED_MCP_TOOLS = {
 # Maximum number of tool-execution rounds per user message
 MAX_TOOL_ROUNDS = 3
 
-# Tool results longer than this are truncated before being sent to Groq
+# Tool results longer than this are truncated before being sent to the model
 MAX_TOOL_RESULT_CHARS = 8000
 
 
@@ -233,6 +235,38 @@ RESPONSE STYLE
 
 
 # ==========================================
+# SMALL HELPER: REMOVE <think> BLOCKS
+# ==========================================
+
+def _strip_thinking(text: str) -> str:
+    """
+    Some models return reasoning inside <think>...</think>.
+    Remove it so only the final answer reaches the user.
+    (Harmless for Gemini, which normally does not emit these.)
+    """
+
+    if not isinstance(text, str):
+        return text
+
+    text = re.sub(
+        r"<think>.*?</think>",
+        "",
+        text,
+        flags=re.DOTALL | re.IGNORECASE
+    )
+
+    # Handle an unclosed <think> block
+    text = re.sub(
+        r"<think>.*$",
+        "",
+        text,
+        flags=re.DOTALL | re.IGNORECASE
+    )
+
+    return text.strip()
+
+
+# ==========================================
 # AUTOMATIC MEMORY EXTRACTION
 # ==========================================
 
@@ -299,6 +333,8 @@ Do not invent information.
 
     try:
 
+        # max_tokens is higher than before: Gemini "thinking" tokens can
+        # use up a small budget and leave the visible answer empty.
         response = client.chat.completions.create(
             model=MODEL_NAME,
             messages=[
@@ -315,7 +351,7 @@ Do not invent information.
                 }
             ],
             temperature=0,
-            max_completion_tokens=1000,
+            max_tokens=2000,
             reasoning_effort="low"
         )
 
@@ -328,7 +364,7 @@ Do not invent information.
             print("Memory extraction returned empty content.")
             return []
 
-        result = result.strip()
+        result = _strip_thinking(result)
 
         # Handle JSON inside Markdown code fences
         if result.startswith("```"):
@@ -539,7 +575,7 @@ Return only the profile text.
                 }
             ],
             temperature=0.2,
-            max_completion_tokens=1000,
+            max_tokens=2000,
             reasoning_effort="low"
         )
 
@@ -548,10 +584,15 @@ Return only the profile text.
 
         result = response.choices[0].message.content
 
-        if not isinstance(result, str) or not result.strip():
+        if not isinstance(result, str):
             return None
 
-        return result.strip()
+        result = _strip_thinking(result)
+
+        if not result:
+            return None
+
+        return result
 
     except Exception as error:
         print("Music profile generation error:", str(error))
@@ -569,7 +610,7 @@ def extract_previously_recommended_songs(
     Collect song-title candidates from previous
     assistant replies.
 
-    These titles are supplied to Groq so it can
+    These titles are supplied to the model so it can
     avoid repeating previous recommendations.
     """
 
@@ -643,18 +684,58 @@ def _tool_field(tool, field_name, default=None):
     return getattr(tool, field_name, default)
 
 
-def build_groq_tools() -> list:
+# JSON-schema keys that Gemini's function-calling API may reject.
+_UNSUPPORTED_SCHEMA_KEYS = {
+    "$schema",
+    "$id",
+    "$defs",
+    "definitions",
+    "additionalProperties",
+    "title",
+    "default",
+    "examples"
+}
+
+
+def _clean_schema(schema):
+    """
+    Recursively remove JSON-schema keys that Gemini does not accept
+    so MCP tool schemas work without errors.
+    """
+
+    if isinstance(schema, dict):
+
+        cleaned = {}
+
+        for key, value in schema.items():
+
+            if key in _UNSUPPORTED_SCHEMA_KEYS:
+                continue
+
+            cleaned[key] = _clean_schema(value)
+
+        return cleaned
+
+    if isinstance(schema, list):
+        return [_clean_schema(item) for item in schema]
+
+    return schema
+
+
+def build_gemini_tools(user_id: int) -> list:
     """
     Load tools from the MCP server and convert the permitted
-    ones into Groq/OpenAI function-calling format.
+    ones into OpenAI-style function-calling format for Gemini.
+
+    user_id identifies the logged-in user the tools run for.
 
     Returns an empty list when MCP is unavailable.
     """
 
-    groq_tools = []
+    gemini_tools = []
 
     try:
-        available_tools = get_mcp_tools()
+        available_tools = get_mcp_tools(user_id)
 
         for tool in available_tools:
 
@@ -663,7 +744,13 @@ def build_groq_tools() -> list:
             if name not in ALLOWED_MCP_TOOLS:
                 continue
 
-            groq_tools.append({
+            input_schema = _tool_field(
+                tool,
+                "inputSchema",
+                {"type": "object", "properties": {}}
+            ) or {"type": "object", "properties": {}}
+
+            gemini_tools.append({
                 "type": "function",
                 "function": {
                     "name": name,
@@ -672,27 +759,50 @@ def build_groq_tools() -> list:
                         "description",
                         ""
                     ) or "",
-                    "parameters": _tool_field(
-                        tool,
-                        "inputSchema",
-                        {"type": "object", "properties": {}}
-                    )
+                    "parameters": _clean_schema(input_schema)
                 }
             })
 
         print(
             "MCP tools available:",
-            [tool["function"]["name"] for tool in groq_tools]
+            [tool["function"]["name"] for tool in gemini_tools]
         )
 
     except Exception as mcp_error:
 
-        print("MCP unavailable. Using normal Groq response.")
+        print("MCP unavailable. Using normal Gemini response.")
         print(str(mcp_error))
 
         return []
 
-    return groq_tools
+    return gemini_tools
+
+
+def _serialize_tool_call(call) -> dict:
+    """
+    Convert a tool call from the model into a dictionary that can be
+    sent back in the next request.
+
+    Gemini 3 models attach a "thought signature" to tool calls
+    (returned in extra_content). It must be sent back unchanged,
+    otherwise the follow-up request can fail.
+    """
+
+    serialized = {
+        "id": call.id,
+        "type": "function",
+        "function": {
+            "name": call.function.name,
+            "arguments": call.function.arguments
+        }
+    }
+
+    extra = getattr(call, "model_extra", None) or {}
+
+    if extra.get("extra_content"):
+        serialized["extra_content"] = extra["extra_content"]
+
+    return serialized
 
 
 # ==========================================
@@ -702,6 +812,7 @@ def build_groq_tools() -> list:
 
 def generate_response(
     message: str,
+    user_id: int,
     conversation_history=None,
     music_context=None,
     playback_device_id: str | None = None
@@ -711,10 +822,10 @@ def generate_response(
 
     1. Current user message
     2. Recent conversation history
-    3. Relevant memories from ChromaDB
+    3. Relevant memories from ChromaDB (only this user's memories)
     4. Spotify listening context (optional)
     5. MCP tools (search_memories, get_recently_played, play_song)
-    6. General knowledge from Groq
+    6. General knowledge from Gemini
 
     music_context is an optional string describing the
     user's Spotify activity (currently playing track,
@@ -724,6 +835,9 @@ def generate_response(
     (for example the browser Web Playback SDK player). When
     provided, play_song plays on that device instead of
     Spotify Desktop.
+
+    NOTE: this function is blocking. From an async FastAPI endpoint,
+    call generate_response_async() instead.
     """
 
     if not isinstance(message, str) or not message.strip():
@@ -738,6 +852,7 @@ def generate_response(
 
         memories = retrieve_relevant_memories(
             message.strip(),
+            user_id=user_id,
             limit=5
         )
 
@@ -939,12 +1054,11 @@ Give a natural and helpful answer.
 """
 
         # ======================================
-        # STEP 6: CALL GROQ (WITH MCP TOOL CALLING)
+        # STEP 6: CALL GEMINI (WITH MCP TOOL CALLING)
         # ======================================
 
-        print("\nCalling Groq model:", MODEL_NAME)
+        print("\nCalling Gemini model:", MODEL_NAME)
 
-        # Keep the existing conversation prompt and system prompt.
         messages = [
             {
                 "role": "system",
@@ -972,10 +1086,10 @@ Give a natural and helpful answer.
             }
         ]
 
-        mcp_tools = build_groq_tools()
+        mcp_tools = build_gemini_tools(user_id)
         tool_calling_enabled = bool(mcp_tools)
 
-        # First Groq request
+        # First Gemini request
         if tool_calling_enabled:
 
             response = client.chat.completions.create(
@@ -984,18 +1098,18 @@ Give a natural and helpful answer.
                 tools=mcp_tools,
                 tool_choice="auto",
                 temperature=0.4,
-                max_completion_tokens=2000,
+                max_tokens=2000,
                 reasoning_effort="low"
             )
 
         else:
 
-            # Original Groq behavior as fallback
+            # Plain Gemini behavior as fallback
             response = client.chat.completions.create(
                 model=MODEL_NAME,
                 messages=messages,
                 temperature=0.4,
-                max_completion_tokens=2000,
+                max_tokens=2000,
                 reasoning_effort="low"
             )
 
@@ -1003,7 +1117,7 @@ Give a natural and helpful answer.
         for _ in range(MAX_TOOL_ROUNDS):
 
             if not response.choices:
-                raise RuntimeError("Groq returned no response choices.")
+                raise RuntimeError("Gemini returned no response choices.")
 
             choice = response.choices[0]
             tool_calls = choice.message.tool_calls
@@ -1011,19 +1125,12 @@ Give a natural and helpful answer.
             if not tool_calls:
                 break
 
-            # Add Groq's tool-call message to the conversation
+            # Add the model's tool-call message to the conversation
             messages.append({
                 "role": "assistant",
                 "content": choice.message.content or "",
                 "tool_calls": [
-                    {
-                        "id": call.id,
-                        "type": "function",
-                        "function": {
-                            "name": call.function.name,
-                            "arguments": call.function.arguments
-                        }
-                    }
+                    _serialize_tool_call(call)
                     for call in tool_calls
                 ]
             })
@@ -1034,23 +1141,36 @@ Give a natural and helpful answer.
                 tool_name = tool_call.function.name
 
                 try:
-                    arguments = json.loads(
-                        tool_call.function.arguments or "{}"
-                    )
-
-                    # Use browser player when a browser device ID is provided.
-                    # Otherwise, keep the existing Spotify Desktop behavior.
-                    if tool_name == "play_song" and playback_device_id:
-                        arguments["device_id"] = playback_device_id
 
                     if tool_name not in ALLOWED_MCP_TOOLS:
                         raise ValueError("Tool is not permitted.")
 
+                    arguments = json.loads(
+                        tool_call.function.arguments or "{}"
+                    )
+
+                    if not isinstance(arguments, dict):
+                        raise ValueError("Tool arguments must be an object.")
+
+                    # The model must never choose the playback device.
+                    # Use the browser player when its device ID is provided;
+                    # otherwise drop any device_id so playback falls back to
+                    # the existing Spotify Desktop behavior.
+                    if tool_name == "play_song":
+
+                        if playback_device_id:
+                            arguments["device_id"] = playback_device_id
+                        else:
+                            arguments.pop("device_id", None)
+
                     print("Executing MCP tool:", tool_name)
 
+                    # user_id comes from the logged-in session, never from
+                    # the model, so a tool always runs for the right user.
                     tool_result = call_mcp_tool(
                         tool_name,
-                        arguments
+                        arguments,
+                        user_id
                     )
 
                 except Exception as tool_error:
@@ -1076,17 +1196,18 @@ Give a natural and helpful answer.
                 messages.append({
                     "role": "tool",
                     "tool_call_id": tool_call.id,
+                    "name": tool_name,
                     "content": tool_result_text
                 })
 
-            # Ask Groq to prepare its answer using the tool results
+            # Ask Gemini to prepare its answer using the tool results
             response = client.chat.completions.create(
                 model=MODEL_NAME,
                 messages=messages,
                 tools=mcp_tools,
                 tool_choice="auto",
                 temperature=0.4,
-                max_completion_tokens=2000,
+                max_tokens=2000,
                 reasoning_effort="low"
             )
 
@@ -1112,7 +1233,7 @@ Give a natural and helpful answer.
                 model=MODEL_NAME,
                 messages=messages,
                 temperature=0.4,
-                max_completion_tokens=2000,
+                max_tokens=2000,
                 reasoning_effort="low"
             )
 
@@ -1123,7 +1244,7 @@ Give a natural and helpful answer.
         if not response.choices:
 
             raise RuntimeError(
-                "Groq returned no response choices."
+                "Gemini returned no response choices."
             )
 
         choice = response.choices[0]
@@ -1152,9 +1273,14 @@ Give a natural and helpful answer.
 
             answer = "\n".join(text_parts)
 
+        if isinstance(answer, str):
+
+            # Remove any <think> reasoning text if present
+            answer = _strip_thinking(answer)
+
         if not isinstance(answer, str) or not answer.strip():
 
-            print("\n========== GROQ EMPTY RESPONSE ==========")
+            print("\n========== GEMINI EMPTY RESPONSE ==========")
 
             print("Finish reason:", choice.finish_reason)
 
@@ -1162,16 +1288,16 @@ Give a natural and helpful answer.
 
             print("Usage:", response.usage)
 
-            print("=========================================\n")
+            print("===========================================\n")
 
             raise RuntimeError(
-                "Groq returned empty content. "
+                "Gemini returned empty content. "
                 f"Finish reason: {choice.finish_reason}"
             )
 
-        print("\n========== GROQ RESPONSE SUCCESS ==========")
+        print("\n========== GEMINI RESPONSE SUCCESS ==========")
         print("Response received successfully.")
-        print("===========================================\n")
+        print("=============================================\n")
 
         return answer.strip()
 
@@ -1188,6 +1314,32 @@ Give a natural and helpful answer.
         raise RuntimeError(
             f"Unable to generate AI response: {str(error)}"
         ) from error
+
+
+# ==========================================
+# ASYNC WRAPPER (use this from async endpoints)
+# ==========================================
+
+async def generate_response_async(
+    message: str,
+    user_id: int,
+    conversation_history=None,
+    music_context=None,
+    playback_device_id: str | None = None
+) -> str:
+    """
+    Run the blocking generate_response() in a worker thread so the
+    FastAPI event loop stays responsive during Gemini / MCP calls.
+    """
+
+    return await asyncio.to_thread(
+        generate_response,
+        message,
+        user_id,
+        conversation_history,
+        music_context,
+        playback_device_id
+    )
 
 
 # ==========================================
@@ -1219,6 +1371,7 @@ if __name__ == "__main__":
 
         answer = generate_response(
             question,
+            user_id=1,
             music_context=sample_music_context
         )
 
