@@ -13,3 +13,4 @@ mcp
 pydantic
 python-multipart
 google-generativeai
+pwdlib[argon2]
