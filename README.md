@@ -266,13 +266,12 @@ Add your application screenshots in a folder named `screenshots`.
 
 Recommended screenshots:
 
-1. Login page.
-2. Registration page.
-3. Main dashboard.
-4. AI chat interface.
-5. Spotify music playback.
-6. Memory management.
-7. Listening history.
+1. Login/Registration page.["C:\Users\kolek\OneDrive\Desktop\login.png"]
+2. Main dashboard.["C:\Users\kolek\OneDrive\Desktop\dashboard.png"]
+3. AI chat interface.["C:\Users\kolek\OneDrive\Desktop\geminiresponse.png"]
+4. Spotify music playback.["C:\Users\kolek\OneDrive\Desktop\musiicprofile.png"
+5. Memory management.["C:\Users\kolek\OneDrive\Desktop\memory.png"]
+6. Listening history.["C:\Users\kolek\OneDrive\Desktop\history.png"
 
 Example Markdown:
 
