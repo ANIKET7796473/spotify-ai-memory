@@ -1,4 +1,4 @@
-# 🎵 MelodyMind – AI-Powered Spotify Memory Assistant
+<img width="1917" height="920" alt="image" src="https://github.com/user-attachments/assets/164da555-d6d2-4ad6-b229-8604ddbb77ff" /># 🎵 MelodyMind – AI-Powered Spotify Memory Assistant
 
 ## 1. Project Overview
 
@@ -273,7 +273,8 @@ Recommended screenshots:
 3. AI chat interface.["C:\Users\kolek\OneDrive\Desktop\geminiresponse.png"]
 4. Spotify music playback.["C:\Users\kolek\OneDrive\Desktop\musiicprofile.png"
 5. Memory management.["C:\Users\kolek\OneDrive\Desktop\memory.png"]
-6. Listening history.["C:\Users\kolek\OneDrive\Desktop\history.png"
+6. Listening history.["C:\Users\kolek\OneDrive\Desktop\history.png"]
+7. Neon Database:["C:\Users\kolek\OneDrive\Desktop\neondatabase.png"]
 
 ```
 
