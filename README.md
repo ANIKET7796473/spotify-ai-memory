@@ -1,4 +1,4 @@
-<img width="1917" height="920" alt="image" src="https://github.com/user-attachments/assets/164da555-d6d2-4ad6-b229-8604ddbb77ff" /># 🎵 MelodyMind – AI-Powered Spotify Memory Assistant
+🎵 MelodyMind – AI-Powered Spotify Memory Assistant
 
 ## 1. Project Overview
 
