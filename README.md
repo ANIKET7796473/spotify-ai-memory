@@ -265,6 +265,8 @@ https://melodymind-1.onrender.com/
 Add your application screenshots in a folder named `screenshots`.
 
 Recommended screenshots:
+```markdown
+Recommended screenshots:
 
 1. Login/Registration page.["C:\Users\kolek\OneDrive\Desktop\login.png"]
 2. Main dashboard.["C:\Users\kolek\OneDrive\Desktop\dashboard.png"]
@@ -273,20 +275,6 @@ Recommended screenshots:
 5. Memory management.["C:\Users\kolek\OneDrive\Desktop\memory.png"]
 6. Listening history.["C:\Users\kolek\OneDrive\Desktop\history.png"
 
-Example Markdown:
-
-```markdown
-### Login Page
-![Login](screenshots/login.png)
-
-### Dashboard
-![Dashboard](screenshots/dashboard.png)
-
-### AI Chat
-![AI Chat](screenshots/ai-chat.png)
-
-### Spotify Playback
-![Spotify Playback](screenshots/spotify-playback.png)
 ```
 
 ## 13. API Details
