@@ -1,166 +1,202 @@
-# 🎵 MelodyMind – Spotify Personalized AI Memory System
+# 🎵 MelodyMind – AI-Powered Spotify Memory Assistant
 
-**Your Music. Your Memories. Your AI Companion.**
+## 1. Project Overview
 
-MelodyMind is an AI-powered Spotify music assistant that remembers your listening preferences, understands your music history, and provides personalized music recommendations through natural-language conversations.
+MelodyMind is an AI-powered Spotify music assistant that combines conversational AI, persistent memory, Retrieval-Augmented Generation (RAG), and Spotify integration.
 
-It combines Large Language Models (LLMs), Retrieval-Augmented Generation (RAG), Model Context Protocol (MCP), and Spotify integration to create an intelligent music experience.
+The application allows users to interact with an AI assistant, retrieve relevant memories, connect music-related requests with Spotify, and maintain listening-related information.
 
-## 🚀 Key Features
+**Tech Stack:** Python, FastAPI, React, PostgreSQL, LangChain, Gemini, MCP, RAG and Spotify API.
 
-- **AI Music Assistant:** Chat with an AI assistant to discover music and explore your listening history.
-- **Spotify Integration:** Connect with Spotify and access recently played tracks.
-- **Personalized Music Memory:** Store and retrieve music-related memories using ChromaDB.
-- **RAG Pipeline:** Retrieve relevant listening memories to generate context-aware AI responses.
-- **AI-Powered Conversations:** Use Groq LLM (`openai/gpt-oss-20b`) for intelligent responses.
-- **MCP Integration:** Use Model Context Protocol tools to interact with music data and Spotify playback.
-- **Song Playback:** Play songs through Spotify integration.
-- **PostgreSQL Database:** Store application data using PostgreSQL and SQLAlchemy.
-- **Monitoring Dashboard:** Monitor backend and database metrics using Prometheus and Grafana.
+## 2. Business Problem
 
-## 🛠️ Tech Stack
+Traditional music applications primarily depend on manual searching and browsing.
 
-| Category | Technologies |
-|---|---|
-| Frontend | React.js, Vite, JavaScript, CSS |
-| Backend | Python, FastAPI |
-| Database | PostgreSQL |
-| Vector Database | ChromaDB |
-| AI / LLM | Groq, GPT-OSS-20B |
-| Embeddings | Sentence Transformers, all-MiniLM-L6-v2 |
-| AI Architecture | RAG, MCP |
-| Music Integration | Spotify API |
-| Monitoring | Prometheus, Grafana |
-| ORM | SQLAlchemy |
-| Version Control | Git, GitHub |
+Users may face difficulties:
 
-## 🏗️ System Architecture
+- Finding songs using natural language.
+- Remembering previous music preferences and conversations.
+- Connecting their listening history with personalized AI interactions.
+- Accessing music-related information through a single conversational interface.
 
-```text
-              USER
-                |
-                v
-         REACT FRONTEND
-                |
-                v
-          FASTAPI BACKEND
-                |
-       +--------+---------+
-       |        |         |
-       v        v         v
-    GROQ LLM  RAG ENGINE  SPOTIFY API
-       |        |         |
-       |        v         |
-       |    CHROMADB      |
-       |        |         |
-       +--------+---------+
-                |
-                v
-          MCP INTEGRATION
-                |
-       +--------+---------+
-       |                  |
-       v                  v
-  SEARCH MEMORIES   SPOTIFY PLAYBACK
+MelodyMind addresses these challenges through an AI-powered conversational music experience.
 
-                |
-                v
-           POSTGRESQL
-                |
-                v
-       PROMETHEUS + GRAFANA
-```
+## 3. Product Goal
 
-## 📂 Project Structure
+The goal of MelodyMind is to develop an intelligent music assistant that:
+
+- Understands natural-language music requests.
+- Maintains persistent conversational memory.
+- Retrieves relevant information from stored memories.
+- Integrates with Spotify for music-related operations.
+- Supports music playback through Spotify integration.
+- Provides a personalized user experience.
+
+## 4. Key Features
+
+- User registration and login.
+- AI-powered conversational assistant.
+- Persistent conversation memory.
+- Retrieval-Augmented Generation (RAG).
+- Relevant memory retrieval.
+- Spotify API integration.
+- Spotify music search and playback.
+- Automatic Spotify listening-history synchronization.
+- PostgreSQL database integration.
+- Interactive React dashboard.
+- FastAPI backend.
+
+## 5. System Architecture
+
+MelodyMind uses a full-stack architecture.
 
 ```text
-spotify-ai-memory/
-│
-├── app/
-│   ├── main.py
-│   ├── ai_engine.py
-│   ├── database.py
-│   ├── models.py
-│   ├── rag_engine.py
-│   ├── mcp_client.py
-│   ├── mcp_server.py
-│   ├── spotify_playback.py
-│   └── spotify_routes.py
-│
-├── frontend/
-│   ├── src/
-│   │   ├── App.jsx
-│   │   ├── SongLibrary.jsx
-│   │   ├── SpotifyRecentlyPlayed.jsx
-│   │   ├── api.js
-│   │   └── App.css
-│   ├── package.json
-│   └── vite.config.js
-│
-├── monitoring/
-│   ├── docker-compose.yml
-│   └── prometheus/
-│       └── prometheus.yml
-│
-├── rebuild_index.py
-├── test_groq.py
-├── test_mcp.py
-├── test_mcp_client.py
-├── test_rag.py
-├── view_chroma.py
-├── .gitignore
-└── README.md
+             USER
+               |
+               v
+        REACT FRONTEND
+               |
+               v
+         FASTAPI BACKEND
+               |
+       +-------+--------+
+       |                |
+       v                v
+   AI WORKFLOW      SPOTIFY API
+       |                |
+       v                v
+   LANGCHAIN       MUSIC OPERATIONS
+       |
+       v
+    RAG PIPELINE
+       |
+       v
+  MEMORY RETRIEVAL
+       |
+       v
+  POSTGRESQL DATABASE
 ```
 
-## ⚙️ Installation and Setup
+### Architecture Components
 
-### 1. Clone the Repository
+- React: User interface and dashboard.
+- FastAPI: Backend API and application logic.
+- LangChain: AI workflow orchestration.
+- Gemini: Configured LLM provider.
+- RAG: Relevant memory retrieval.
+- MCP: Model Context Protocol integration.
+- PostgreSQL: Persistent application storage.
+- Spotify API: Music-related integration.
+
+## 6. AI Workflow Explanation
+
+The AI workflow processes user requests using conversational context and stored memories.
+
+1. User enters a message through the React interface.
+2. The frontend sends the request to FastAPI.
+3. The backend processes the request.
+4. The RAG pipeline retrieves relevant stored memories.
+5. LangChain coordinates the AI workflow.
+6. The configured LLM generates a context-aware response.
+7. If a music operation is requested, the Spotify integration handles the supported operation.
+8. Conversation and relevant application data are stored in PostgreSQL.
+9. The response is returned to the frontend.
+
+### RAG Workflow
+
+```text
+User Query
+    |
+    v
+Query Processing
+    |
+    v
+Memory Retrieval
+    |
+    v
+Relevant Context
+    |
+    v
+LLM Processing
+    |
+    v
+AI Response
+```
+
+### MCP Integration
+
+The Model Context Protocol (MCP) provides a structured way for the AI system to interact with supported application tools and capabilities.
+
+## 7. Tools and Technologies Used
+
+| Category             | Technology               |
+| -------------------- | ------------------------ |
+| Programming Language | Python, JavaScript       |
+| Frontend             | React, Vite              |
+| Backend              | FastAPI                  |
+| Database             | PostgreSQL, Neon         |
+| ORM                  | SQLAlchemy               |
+| LLM                  | Google Gemini            |
+| AI Framework         | LangChain                |
+| AI Protocol          | MCP                      |
+| AI Architecture      | RAG                      |
+| Music Integration    | Spotify API              |
+| Playback             | Spotify Web Playback SDK |
+| Deployment           | Render                   |
+| Version Control      | Git, GitHub              |
+
+## 8. Data Sources Used
+
+The application uses the following data sources:
+
+1. Spotify API – Music-related information and supported operations.
+2. Spotify Listening Activity – Listening records synchronized through the application.
+3. User Conversations – Messages and information provided by users.
+4. PostgreSQL Database – Persistent user, memory and listening-related records.
+
+The project uses application data and external APIs rather than claiming to train an AI model on a separate dataset.
+
+## 9. How to Run Locally
+
+### Prerequisites
+
+- Python 3.11 or compatible version.
+- Node.js and npm.
+- PostgreSQL or Neon PostgreSQL.
+- Spotify Developer account.
+- Required AI API credentials.
+
+### Step 1: Clone Repository
 
 ```bash
-git clone https://github.com/ANIKET7796473/spotify-ai-memory.git
-cd spotify-ai-memory
+git clone https://github.com/ANIKET7796473/MelodyMind-AI-Spotify-Assistant.git
+
+cd MelodyMind-AI-Spotify-Assistant
 ```
 
-### 2. Backend Setup
-
-Create a virtual environment:
+### Step 2: Create Virtual Environment
 
 ```bash
 python -m venv .venv
 ```
 
-Activate it on Windows:
+Activate on Windows:
 
 ```powershell
 .venv\Scripts\activate
 ```
 
-Install the required Python dependencies:
+### Step 3: Install Dependencies
 
 ```bash
-pip install fastapi uvicorn sqlalchemy psycopg[binary] python-dotenv chromadb sentence-transformers openai
+pip install -r requirements.txt
 ```
 
-Install any additional packages required by the application.
+### Step 4: Configure Environment Variables
 
-### 3. Configure Environment Variables
+Create a `.env` file in the project root and add the required credentials.
 
-Create a `.env` file in the project root.
-
-Configure your own credentials:
-
-```env
-DATABASE_URL=your_postgresql_connection_string
-
-GROQ_API_KEY=your_groq_api_key
-
-SPOTIFY_CLIENT_ID=your_spotify_client_id
-SPOTIFY_CLIENT_SECRET=your_spotify_client_secret
-```
-
-Never upload your `.env` file or expose API credentials on GitHub.
-
-### 4. Start the Backend
+### Step 5: Start Backend
 
 ```bash
 python -m uvicorn app.main:app --reload
@@ -178,7 +214,7 @@ API documentation:
 http://127.0.0.1:8000/docs
 ```
 
-### 5. Frontend Setup
+### Step 6: Start Frontend
 
 Open another terminal:
 
@@ -188,85 +224,167 @@ npm install
 npm run dev
 ```
 
-Frontend URL:
+Open the local frontend URL displayed by Vite.
+
+## 10. Environment Variables
+
+Create a `.env` file in the project root.
+
+Example:
+
+```env
+DATABASE_URL=your_postgresql_connection_string
+
+GEMINI_API_KEY=your_gemini_api_key
+
+SPOTIFY_CLIENT_ID=your_spotify_client_id
+SPOTIFY_CLIENT_SECRET=your_spotify_client_secret
+
+JWT_SECRET_KEY=your_jwt_secret_key
+```
+
+Add other variables if required by your actual implementation.
+
+**Security Guidelines:**
+
+- Never upload your actual `.env` file to GitHub.
+- Never expose API keys in frontend code.
+- Use environment variables in Render.
+- Add `.env` to `.gitignore`.
+
+## 11. Live Demo
+
+**Live Application:** Add your successful Render deployment URL here.
 
 ```text
-http://localhost:5173
+https://melodymind-1.onrender.com/
 ```
 
-### 6. Monitoring Setup
+## 12. Application Screenshots
 
-Make sure Docker Desktop is running.
+Add your application screenshots in a folder named `screenshots`.
 
-Start monitoring services:
+Recommended screenshots:
 
-```bash
-cd monitoring
-docker compose up -d
+1. Login page.
+2. Registration page.
+3. Main dashboard.
+4. AI chat interface.
+5. Spotify music playback.
+6. Memory management.
+7. Listening history.
+
+Example Markdown:
+
+```markdown
+### Login Page
+![Login](screenshots/login.png)
+
+### Dashboard
+![Dashboard](screenshots/dashboard.png)
+
+### AI Chat
+![AI Chat](screenshots/ai-chat.png)
+
+### Spotify Playback
+![Spotify Playback](screenshots/spotify-playback.png)
 ```
 
-Monitoring interfaces:
+## 13. API Details
 
-| Service | URL |
-|---|---|
-| Prometheus | http://localhost:9090 |
-| Grafana | http://localhost:3000 |
-| PostgreSQL Exporter | http://localhost:9187 |
+The backend is developed using FastAPI.
 
-## 🧠 AI and RAG Workflow
+Swagger API documentation:
 
-MelodyMind uses a Retrieval-Augmented Generation architecture.
+```text
+http://127.0.0.1:8000/docs
+```
 
-1. Collect music-related information and listening history.
-2. Convert relevant text into vector embeddings.
-3. Store embeddings in ChromaDB.
-4. Retrieve relevant memories based on user questions.
-5. Pass the retrieved context to the Groq LLM.
-6. Generate personalized AI responses.
+Use Swagger UI to explore the available API endpoints.
 
-## 🔌 MCP Tools
+Document the actual routes from the application:
 
-The project integrates MCP tools for interacting with music-related functionality.
+| Method       | Endpoint            | Description                                         |
+| ------------ | ------------------- | --------------------------------------------------- |
+| GET          | `/docs`             | Interactive API documentation                       |
+| Other routes | Refer to Swagger UI | Authentication, chat, memory and Spotify operations |
 
-| Tool | Purpose |
-|---|---|
-| `search_memories` | Search previously stored music memories |
-| `get_recently_played` | Retrieve recently played Spotify tracks |
-| `play_song` | Trigger Spotify song playback |
+Add the exact endpoint paths, request parameters and response examples from the running application.
 
-## 📊 Monitoring and Observability
+## 14. Evaluation Approach
 
-Prometheus and Grafana are used to monitor the application.
+The application can be evaluated through functional, AI and integration testing.
 
-Monitoring includes:
+### Functional Testing
 
-- Backend health
-- API request metrics
-- API response-time metrics
-- PostgreSQL database health
-- Prometheus target status
+- User registration and login.
+- Database connectivity.
+- AI chat response generation.
+- Memory storage and retrieval.
+- Listening-history synchronization.
 
-## 🔮 Future Enhancements
+### AI Evaluation
 
-- Deploy the complete application to cloud infrastructure.
-- Add advanced personalized music recommendations.
-- Improve long-term conversational memory.
-- Add music mood and genre analysis.
-- Implement advanced analytics and user listening insights.
-- Enhance the AI agent with additional Spotify tools.
+- Relevance of retrieved memories.
+- Relevance of generated responses.
+- Correct use of conversational context.
+- Correct selection of supported tools.
 
-## 👨‍💻 Developer
+### Integration Testing
 
-**Aniket Kolekar**
+- Spotify authentication.
+- Spotify music search.
+- Spotify playback.
+- PostgreSQL data persistence.
 
-Computer Science & Engineering | Python Developer | Data Science | Machine Learning | Generative AI | Agentic AI
+### Performance Testing
 
-- **GitHub:** https://github.com/ANIKET7796473
-- **LinkedIn:** https://www.linkedin.com/in/aniket-kolekar-88ba3b2b0
-- **Try MelodyMind here: https://melodymind-1.onrender.com/
+- API response time.
+- Database response time.
+- Backend memory consumption.
+- Application startup reliability.
+
+Actual test results and measured metrics should be added after testing.
+
+## 15. Known Limitations
+
+- Spotify features depend on valid credentials, permissions and supported playback conditions.
+- Some playback functionality may require an eligible Spotify account.
+- AI responses may occasionally be inaccurate.
+- RAG performance depends on memory quality and retrieval relevance.
+- External API availability and rate limits can affect the application.
+- Memory-intensive AI libraries may require additional server resources.
+- Internet connectivity is required for external integrations.
+
+## 16. Team Contribution
+
+**Developer: Aniket Kolekar**
+
+Individual project contributions:
+
+- Designed and developed the MelodyMind application.
+- Developed the React frontend.
+- Implemented backend APIs using FastAPI.
+- Integrated PostgreSQL database.
+- Developed AI conversational workflows.
+- Implemented RAG-based memory retrieval.
+- Integrated Spotify services.
+- Worked on authentication and listening-history synchronization.
+- Tested and debugged application functionality.
+- Worked on deployment and documentation.
+
+## Future Improvements
+
+- Improve memory retrieval quality.
+- Enhance AI response evaluation.
+- Improve backend performance.
+- Add more music-related AI capabilities.
+- Improve monitoring and error handling.
+
+## License
+
+Add your selected open-source license here. No license is specified until one is selected.
 
 ---
 
-⭐ If you find this project interesting, consider giving the repository a star!
-
-**Built with Python, React, AI, and a passion for music.**
+**Built with ❤️ using Python, React, AI and Spotify.**
