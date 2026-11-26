@@ -346,20 +346,51 @@ Actual test results and measured metrics should be added after testing.
 
 ## 16. Team Contribution
 
-**Developer: Aniket Kolekar**
+### 1. Aniket Kolekar – AI Integration & Full-Stack Development
 
-Individual project contributions:
+- Designed and developed the MelodyMind AI-powered music assistant.
+- Developed the frontend using React and JavaScript.
+- Developed backend services and REST APIs using Python and FastAPI.
+- Developed AI conversational workflows using LangChain and Gemini.
+- Implemented Retrieval-Augmented Generation (RAG) for memory retrieval.
+- Integrated Model Context Protocol (MCP) for AI tool interactions.
+- Integrated Spotify API for music search and playback.
+- Implemented Spotify listening-history synchronization.
+- Worked on user authentication and authorization.
+- Managed source code using Git and GitHub.
+- Contributed to application testing, deployment and documentation.
 
-- Designed and developed the MelodyMind application.
-- Developed the React frontend.
-- Implemented backend APIs using FastAPI.
-- Integrated PostgreSQL database.
-- Developed AI conversational workflows.
-- Implemented RAG-based memory retrieval.
-- Integrated Spotify services.
-- Worked on authentication and listening-history synchronization.
-- Tested and debugged application functionality.
-- Worked on deployment and documentation.
+### 2. Adarsh Kumar – Backend Development & File Handling
+
+- Worked on backend development using Python and FastAPI.
+- Implemented backend business logic and API functionality.
+- Developed file handling and file management operations.
+- Worked on file reading, writing and processing.
+- Integrated backend components with frontend services.
+- Assisted in API integration and backend debugging.
+- Contributed to backend testing and application maintenance.
+
+### 3. Raja Rathor – SQL Database Management & Error Handling
+
+- Designed and managed SQL database operations using PostgreSQL.
+- Integrated Neon PostgreSQL for persistent data storage.
+- Worked with SQL queries and database operations.
+- Managed database connections and data retrieval.
+- Implemented error handling and exception handling.
+- Identified and debugged database-related errors.
+- Worked on data validation and database reliability.
+- Contributed to database testing and optimization.
+
+### 4. Neha Pandey – Backend Support, Integration & Testing
+
+- Assisted in backend development using Python and FastAPI.
+- Worked on backend API integration and application functionality.
+- Assisted with SQL database connectivity and data management.
+- Contributed to file handling and data processing.
+- Assisted in error handling, debugging and exception management.
+- Performed frontend and backend integration testing.
+- Identified application issues and supported troubleshooting.
+- Contributed to project documentation and maintenance.
 
 ## Future Improvements
 
